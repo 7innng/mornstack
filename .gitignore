@@ -1,0 +1,32 @@
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# Go / Wails
+build/bin/
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+
+# Node / Frontend
+node_modules/
+frontend/dist/
+frontend/wailsjs/
+.vite/
+npm-debug.log*
+
+# Local data & env
+*.db
+*.db-shm
+*.db-wal
+.env
+.env.local
+
+# IDE
+.vscode/
+.idea/
