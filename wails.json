@@ -1,0 +1,20 @@
+{
+  "$schema": "https://wails.io/schemas/config.v2.json",
+  "name": "Mornstack",
+  "outputfilename": "Mornstack",
+  "frontend:install": "npm install",
+  "frontend:build": "npm run build",
+  "frontend:dev:watcher": "npm run dev",
+  "frontend:dev:serverUrl": "auto",
+  "wailsjsdir": "./frontend",
+  "author": {
+    "name": "7innng"
+  },
+  "info": {
+    "companyName": "Mornstack",
+    "productName": "Mornstack",
+    "productVersion": "0.1.0",
+    "copyright": "Copyright (c) 2026 7innng",
+    "comments": "Drop chats & screenshots today. Wake up to codebase-aware, agent-ready plans tomorrow."
+  }
+}

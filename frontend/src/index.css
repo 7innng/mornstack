@@ -1,0 +1,400 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+/* ───────────────────────── Design tokens ───────────────────────── */
+
+@theme {
+  --font-sans: "SF Pro Text", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Helvetica Neue", sans-serif;
+  --font-display: "SF Pro Display", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", sans-serif;
+  --font-mono: "SF Mono", ui-monospace, Menlo, Monaco, monospace;
+
+  --color-canvas: #F4F5F7;
+  --color-sidebar: #F4F5F7;
+  --color-surface: #FFFFFF;
+  --color-subtle: #F8F9FB;
+  --color-hairline: #E5E7EB;
+  --color-ink: #111827;
+  --color-signal: #EF4444;
+
+  /* Type scale: project 19 · title 16 · task 15.5 · body 14 · ui 13 · meta 12 */
+  --text-project: 19px;
+  --text-project--line-height: 1.3;
+  --text-project--letter-spacing: -0.025em;
+  --text-title: 16px;
+  --text-title--line-height: 1.4;
+  --text-title--letter-spacing: -0.02em;
+  --text-task: 15.5px;
+  --text-task--line-height: 1.45;
+  --text-task--letter-spacing: -0.014em;
+  --text-body: 14px;
+  --text-body--line-height: 1.65;
+  --text-ui: 13px;
+  --text-ui--line-height: 1.5;
+  --text-meta: 12px;
+  --text-meta--line-height: 1.45;
+
+  --shadow-card: 0 1px 2px rgb(15 23 42 / 0.045), 0 1px 1px rgb(15 23 42 / 0.02);
+  --shadow-card-active: 0 3px 12px -3px rgb(15 23 42 / 0.08), 0 1px 2px rgb(15 23 42 / 0.04);
+  --shadow-pop: 0 1px 2px rgb(15 23 42 / 0.05), 0 10px 28px -8px rgb(15 23 42 / 0.16);
+  --shadow-float: 0 2px 6px rgb(15 23 42 / 0.05), 0 28px 72px -18px rgb(15 23 42 / 0.28);
+
+  --ease-out-quint: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-out-blur: cubic-bezier(0.33, 1, 0.68, 1);
+  --ease-spring: cubic-bezier(0.34, 1.4, 0.64, 1);
+
+  --animate-rise: ms-rise 0.48s var(--ease-out-quint) backwards;
+  --animate-blur-in: ms-blur-in 0.34s var(--ease-out-blur) backwards;
+  --animate-text-blur: ms-text-blur 0.28s var(--ease-out-blur) backwards;
+  --animate-dialog-in: ms-dialog-in 0.28s var(--ease-out-blur) backwards;
+  --animate-dialog-out: ms-dialog-out 0.18s ease-in forwards;
+  --animate-pop-in: ms-pop-in 0.22s var(--ease-out-blur) backwards;
+  --animate-pop-out: ms-pop-out 0.15s ease-in forwards;
+  --animate-collapse-down: ms-collapse-down 0.32s var(--ease-out-quint) backwards;
+  --animate-collapse-up: ms-collapse-up 0.24s var(--ease-out-quint) forwards;
+  --animate-shimmer: ms-shimmer 1.5s ease-in-out infinite;
+  --animate-breathe: ms-breathe 1.8s ease-in-out infinite;
+  --animate-draw: ms-draw 0.34s var(--ease-out-quint) 0.04s both;
+  --animate-shake: ms-shake 0.38s ease-in-out;
+  --animate-rail: ms-rail 0.6s var(--ease-out-quint) both;
+
+  @keyframes ms-rise {
+    from {
+      opacity: 0;
+      filter: blur(6px);
+      transform: translateY(8px);
+    }
+    to {
+      opacity: 1;
+      filter: blur(0px);
+      transform: translateY(0);
+    }
+  }
+
+  @keyframes ms-blur-in {
+    from {
+      opacity: 0;
+      filter: blur(8px);
+      transform: translateY(5px) scale(0.994);
+    }
+    to {
+      opacity: 1;
+      filter: blur(0px);
+      transform: translateY(0) scale(1);
+    }
+  }
+
+  @keyframes ms-text-blur {
+    from {
+      opacity: 0;
+      filter: blur(5px);
+      transform: translateY(2px);
+    }
+    to {
+      opacity: 1;
+      filter: blur(0px);
+      transform: translateY(0);
+    }
+  }
+
+  @keyframes ms-dialog-in {
+    from {
+      opacity: 0;
+      filter: blur(7px);
+      transform: translateY(8px) scale(0.975);
+    }
+    to {
+      opacity: 1;
+      filter: blur(0px);
+      transform: translateY(0) scale(1);
+    }
+  }
+
+  @keyframes ms-dialog-out {
+    from {
+      opacity: 1;
+      filter: blur(0px);
+      transform: translateY(0) scale(1);
+    }
+    to {
+      opacity: 0;
+      filter: blur(6px);
+      transform: translateY(4px) scale(0.985);
+    }
+  }
+
+  @keyframes ms-pop-in {
+    from {
+      opacity: 0;
+      filter: blur(5px);
+      transform: scale(0.96);
+    }
+    to {
+      opacity: 1;
+      filter: blur(0px);
+      transform: scale(1);
+    }
+  }
+
+  @keyframes ms-pop-out {
+    from {
+      opacity: 1;
+      filter: blur(0px);
+      transform: scale(1);
+    }
+    to {
+      opacity: 0;
+      filter: blur(5px);
+      transform: scale(0.97);
+    }
+  }
+
+  @keyframes ms-collapse-down {
+    from {
+      height: 0;
+      opacity: 0;
+      filter: blur(5px);
+      transform: translateY(-4px);
+    }
+    to {
+      height: var(--radix-collapsible-content-height);
+      opacity: 1;
+      filter: blur(0px);
+      transform: translateY(0);
+    }
+  }
+
+  @keyframes ms-collapse-up {
+    from {
+      height: var(--radix-collapsible-content-height);
+      opacity: 1;
+      filter: blur(0px);
+      transform: translateY(0);
+    }
+    to {
+      height: 0;
+      opacity: 0;
+      filter: blur(5px);
+      transform: translateY(-4px);
+    }
+  }
+
+  @keyframes ms-shimmer {
+    from {
+      transform: translateX(-100%);
+    }
+    to {
+      transform: translateX(200%);
+    }
+  }
+
+  @keyframes ms-breathe {
+    0%,
+    100% {
+      opacity: 1;
+      transform: scale(1);
+    }
+    50% {
+      opacity: 0.35;
+      transform: scale(0.8);
+    }
+  }
+
+  @keyframes ms-draw {
+    from {
+      stroke-dashoffset: 1;
+    }
+    to {
+      stroke-dashoffset: 0;
+    }
+  }
+
+  @keyframes ms-shake {
+    0%,
+    100% {
+      transform: translateX(0);
+    }
+    20% {
+      transform: translateX(-5px);
+    }
+    40% {
+      transform: translateX(4px);
+    }
+    60% {
+      transform: translateX(-3px);
+    }
+    80% {
+      transform: translateX(2px);
+    }
+  }
+
+  @keyframes ms-rail {
+    from {
+      transform: scaleY(0);
+    }
+    to {
+      transform: scaleY(1);
+    }
+  }
+}
+
+/* ───────────────────────── Base ───────────────────────── */
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    overflow: hidden;
+  }
+
+  html {
+    font-family: var(--font-sans);
+    font-size: 14px;
+    line-height: 1.6;
+    color: var(--color-ink);
+    background-color: var(--color-canvas);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+    font-feature-settings: "kern" 1;
+    -webkit-tap-highlight-color: transparent;
+    /* Native desktop feel: no web-style text selection or image dragging */
+    user-select: none;
+    -webkit-user-select: none;
+    cursor: default;
+  }
+
+  input,
+  textarea,
+  pre,
+  [contenteditable="true"] {
+    user-select: text;
+    -webkit-user-select: text;
+    cursor: text;
+  }
+
+  img,
+  svg,
+  a {
+    -webkit-user-drag: none;
+  }
+
+  h1,
+  h2,
+  h3 {
+    font-family: var(--font-display);
+    letter-spacing: -0.02em;
+  }
+
+  ::selection {
+    background-color: rgb(9 9 11 / 0.14);
+  }
+
+  .lucide {
+    stroke-width: 1.75;
+  }
+
+  :focus-visible {
+    outline: 2px solid rgb(9 9 11 / 0.22);
+    outline-offset: 2px;
+  }
+
+  input:focus-visible,
+  textarea:focus-visible {
+    outline: none;
+  }
+}
+
+/* ───────────────────────── Utilities ───────────────────────── */
+
+/* Wails frameless window drag regions */
+.wails-drag {
+  --wails-draggable: drag;
+  -webkit-app-region: drag;
+}
+
+.wails-no-drag {
+  --wails-draggable: no-drag;
+  -webkit-app-region: no-drag;
+}
+
+.font-mono-code {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+
+.font-display {
+  letter-spacing: -0.02em;
+}
+
+/* Native overlay scrollbars: no custom ::-webkit-scrollbar styling */
+.scroll-pane {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* Jump-to highlight */
+.ms-flash {
+  position: relative;
+}
+
+.ms-flash::after {
+  content: "";
+  position: absolute;
+  inset: var(--flash-inset, -8px -12px);
+  border-radius: 14px;
+  background-color: rgb(9 9 11 / 0.05);
+  box-shadow: inset 0 0 0 1px rgb(9 9 11 / 0.08);
+  pointer-events: none;
+  animation: ms-flash 1.8s var(--ease-out-quint) forwards;
+}
+
+@keyframes ms-flash {
+  0%,
+  45% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes ms-strike-sweep {
+  from {
+    background-size: 0% 1.5px;
+  }
+  to {
+    background-size: 100% 1.5px;
+  }
+}
+
+.ms-strike-sweep,
+.ms-strike-held {
+  background-image: linear-gradient(rgb(161 161 170 / 0.9), rgb(161 161 170 / 0.9));
+  background-repeat: no-repeat;
+  background-position: 0 54%;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+.ms-strike-sweep {
+  background-size: 0% 1.5px;
+  animation: ms-strike-sweep 0.32s var(--ease-out-quint) forwards;
+}
+
+.ms-strike-held {
+  background-size: 100% 1.5px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    animation-delay: 0ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+    scroll-behavior: auto !important;
+  }
+}
