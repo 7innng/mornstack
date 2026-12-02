@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ChevronDown, Play, Sparkles, Square, X } from 'lucide-react';
+import { ChevronDown, GitPullRequest, Play, Sparkles, Square, X } from 'lucide-react';
 import { api } from '../lib/api';
 import { formatElapsed } from '../lib/dates';
 import { formatStageLabel, parseBackendError } from '../lib/errors';
@@ -10,6 +10,7 @@ import { Button } from './ui/button';
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from './ui/dialog';
 import { Input, Textarea } from './ui/input';
 import { Spinner } from './ui/spinner';
+import { Switch } from './ui/switch';
 
 interface Props {
   open: boolean;
@@ -20,6 +21,7 @@ interface Props {
   queue: QueueSnapshot;
   onClose: () => void;
   onUpdated: (projectId: string, profile: ProjectProfile) => void;
+  onProjectUpdated?: (project: Project) => void;
   onRequestConsentAndRefresh: (projectId: string) => void;
   onRunQueueItemNow: (itemId: string) => Promise<void>;
   onCancelQueueItem: (itemId: string) => Promise<void>;
@@ -51,6 +53,7 @@ export function ProjectProfileModal({
   queue,
   onClose,
   onUpdated,
+  onProjectUpdated,
   onRequestConsentAndRefresh,
   onRunQueueItemNow,
   onCancelQueueItem,
@@ -61,6 +64,8 @@ export function ProjectProfileModal({
   const [notes, setNotes] = useState('');
   const [knowledge, setKnowledge] = useState<string[]>([]);
   const [knowledgeDirty, setKnowledgeDirty] = useState(false);
+  const [prMode, setPrMode] = useState(false);
+  const [togglingPRMode, setTogglingPRMode] = useState(false);
   const [showAllModules, setShowAllModules] = useState(false);
   const [showAllKeywords, setShowAllKeywords] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -72,12 +77,30 @@ export function ProjectProfileModal({
     setAliases(profile?.aliases ?? []);
     setNotes(profile?.notes ?? '');
     setKnowledge(profile?.knowledge ?? []);
+    setPrMode(Boolean(project.prMode));
     setKnowledgeDirty(false);
     setShowAllModules(false);
     setShowAllKeywords(false);
     setAliasDraft('');
     setError(null);
-  }, [open, project?.id, profile]);
+  }, [open, project?.id, project?.prMode, profile]);
+
+  const handleTogglePRMode = async (enabled: boolean) => {
+    if (!project || togglingPRMode) return;
+    setTogglingPRMode(true);
+    setPrMode(enabled);
+    setError(null);
+    try {
+      const updated = await api.setProjectPRMode(project.id, enabled);
+      onProjectUpdated?.(updated);
+      onToast(enabled ? '已开启 PR 模式' : '已关闭 PR 模式');
+    } catch (err) {
+      setPrMode(Boolean(project.prMode));
+      setError(parseBackendError(err).message);
+    } finally {
+      setTogglingPRMode(false);
+    }
+  };
 
   const addAlias = () => {
     const trimmed = aliasDraft.trim();
@@ -180,6 +203,26 @@ export function ProjectProfileModal({
         </DialogHeader>
 
         <DialogBody className="space-y-5">
+          {project && (
+            <div className="flex items-center justify-between gap-3 rounded-xl border border-hairline bg-canvas px-3.5 py-2.5">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <GitPullRequest className="size-4 shrink-0 text-zinc-500" />
+                <div className="min-w-0">
+                  <div className="text-ui font-medium text-ink">PR 模式</div>
+                  <div className="text-meta text-zinc-500">
+                    要求外部 AI 通过 Skill 标记任务完成时必须登记 PR 编号并说明完成情况
+                  </div>
+                </div>
+              </div>
+              <Switch
+                checked={prMode}
+                disabled={togglingPRMode}
+                onCheckedChange={(checked) => void handleTogglePRMode(checked)}
+                aria-label="PR 模式"
+              />
+            </div>
+          )}
+
           {needsConsent && profile?.status === 'pending' && project && (
             <div className="flex items-center gap-3 rounded-xl border border-hairline bg-canvas px-3.5 py-2.5">
               <span className="min-w-0 flex-1 text-ui text-zinc-700">需要数据授权后才会开始分析画像</span>

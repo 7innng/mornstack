@@ -22,9 +22,11 @@ type EventEmitter func(topic string, payload any)
 const (
 	PlanProgress   = "plan:progress"
 	PlanCompleted  = "plan:completed"
+	PlanUpdated    = "plan:updated"
 	PlanFailed     = "plan:failed"
 	LoginStatus    = "login:status"
 	ProjectProfile = "project:profile"
+	ProjectUpdated = "project:updated"
 	TodoRouted     = "todo:routed"
 	QueueUpdated   = "queue:updated"
 )

@@ -8,8 +8,10 @@ import {
   CornerDownRight,
   FileCode2,
   FileText,
+  GitPullRequest,
   History,
   Image as ImageIcon,
+  Link2,
   Merge,
   MessageSquareText,
   RotateCw,
@@ -17,10 +19,11 @@ import {
   Split,
   Trash2,
 } from 'lucide-react';
+import { api } from '../lib/api';
 import { dayTitle, formatClock } from '../lib/dates';
 import { downstreamDependentIds, taskGroup, type BatchView } from '../lib/plan';
 import { cn } from '../lib/utils';
-import type { DateContext, Evidence, ImageMeta, PlanQuestion, PlanTask, TaskQA, TodoItem } from '../types';
+import type { DateContext, Evidence, ImageMeta, PlanQuestion, PlanTask, RelatedTaskRef, TaskQA, TodoItem } from '../types';
 import { CopyButton } from './CopyButton';
 import { QuestionCard, type ClarifyPayload } from './QuestionCard';
 import { ScreenshotThumb } from './ScreenshotThumb';
@@ -34,6 +37,7 @@ export interface TaskHandlers {
   onDelete: (taskId: string) => Promise<boolean>;
   onTargetTask: (taskId: string, prefill?: string) => void;
   onJumpToTask: (taskId: string) => void;
+  onJumpToRelatedTask?: (ref: RelatedTaskRef) => void;
   onJumpToTodo: (todoId: string) => void;
   onPreviewImage: (src: string, caption?: string) => void;
   onWarning: (message: string) => void;
@@ -78,6 +82,19 @@ function shortPath(path: string): string {
   return parts.length > 2 ? `…/${parts.slice(-2).join('/')}` : path;
 }
 
+function formatCrossDayPrefix(targetDate: string | undefined, dates: DateContext): string {
+  if (!targetDate) return '其他日期';
+  if (targetDate === dates.today) return '今日';
+  if (targetDate === dates.tomorrow) return '明日';
+  const [y, m, d] = dates.today.split('-').map(Number);
+  if (y && m && d) {
+    const prev = new Date(y, m - 1, d - 1);
+    const yesterday = `${prev.getFullYear()}-${String(prev.getMonth() + 1).padStart(2, '0')}-${String(prev.getDate()).padStart(2, '0')}`;
+    if (targetDate === yesterday) return '昨日';
+  }
+  return dayTitle(targetDate, dates);
+}
+
 export const TaskItem = memo(function TaskItem({
   projectId,
   dates,
@@ -104,6 +121,7 @@ export const TaskItem = memo(function TaskItem({
   onClarifyQuestion,
   onRunPlan,
   onJumpToTask,
+  onJumpToRelatedTask,
   onJumpToTodo,
   onPreviewImage,
   onWarning,
@@ -142,8 +160,20 @@ export const TaskItem = memo(function TaskItem({
     .map((id) => imageById.get(id))
     .filter((im): im is ImageMeta => Boolean(im));
   const evidence = task.evidence ?? [];
+  const relatedRefs = (task.relatedTasks ?? []).filter((r) => Boolean(r.taskId) && Boolean(r.reason));
   const showCarried = Boolean(task.carriedFrom && task.carriedFrom !== date);
-  const hasMeta = Boolean(group) || deps.length > 0 || task.blocked || hasQuestions || showCarried || discussions.length > 0 || history.length > 0;
+  const hasPR = Boolean(task.prNumber?.trim());
+  const hasCompletionNote = Boolean(task.completionNote?.trim());
+  const hasMeta =
+    Boolean(group) ||
+    deps.length > 0 ||
+    relatedRefs.length > 0 ||
+    hasPR ||
+    task.blocked ||
+    hasQuestions ||
+    showCarried ||
+    discussions.length > 0 ||
+    history.length > 0;
   const delay = index * 70;
 
   const unansweredCount = questions.filter((q) => !q.answer?.trim()).length;
@@ -237,6 +267,42 @@ export const TaskItem = memo(function TaskItem({
             </button>
           ))}
         </span>
+      )}
+      {relatedRefs.map((rel) => {
+        const prefix = formatCrossDayPrefix(rel.targetDate, dates);
+        const numLabel = rel.number ? `#${rel.number}` : '';
+        const text = numLabel ? `与${prefix} ${numLabel} 相关` : `与${prefix}任务相关`;
+        const tip = [rel.title, rel.reason].filter(Boolean).join(' · ');
+        return (
+          <button
+            key={`${rel.targetDate ?? ''}:${rel.taskId}`}
+            type="button"
+            title={tip}
+            onClick={() => onJumpToRelatedTask?.(rel)}
+            className="inline-flex items-center gap-1 rounded-full border border-zinc-200/80 bg-subtle px-2.5 py-0.5 font-medium text-zinc-600 transition-colors hover:border-zinc-300 hover:bg-zinc-100 hover:text-ink"
+          >
+            <Link2 className="size-3 text-zinc-400" />
+            <span className="tabular-nums">{text}</span>
+          </button>
+        );
+      })}
+      {hasPR && (
+        task.prUrl ? (
+          <button
+            type="button"
+            onClick={() => void api.openExternalURL(task.prUrl!)}
+            title={`打开 ${task.prUrl}`}
+            className="inline-flex items-center gap-1 rounded-full border border-emerald-200/80 bg-emerald-50 px-2.5 py-0.5 font-medium tabular-nums text-emerald-700 transition-colors hover:border-emerald-300 hover:bg-emerald-100/70"
+          >
+            <GitPullRequest className="size-3 text-emerald-600" />
+            PR {task.prNumber}
+          </button>
+        ) : (
+          <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200/80 bg-emerald-50 px-2.5 py-0.5 font-medium tabular-nums text-emerald-700">
+            <GitPullRequest className="size-3 text-emerald-600" />
+            PR {task.prNumber}
+          </span>
+        )
       )}
       {(discussions.length > 0 || history.length > 0) && (
         <span className="inline-flex items-center gap-1 rounded-full border border-hairline bg-subtle px-2.5 py-0.5 font-medium text-zinc-600">
@@ -383,9 +449,51 @@ export const TaskItem = memo(function TaskItem({
 
           {hasMeta && !task.done && metaRow}
 
+          {task.done && !open && (hasPR || hasCompletionNote) && (
+            <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-meta text-zinc-500">
+              {hasPR && (
+                task.prUrl ? (
+                  <button
+                    type="button"
+                    onClick={() => void api.openExternalURL(task.prUrl!)}
+                    className="inline-flex items-center gap-1 rounded-full border border-emerald-200/80 bg-emerald-50 px-2 py-0.5 font-medium tabular-nums text-emerald-700 transition-colors hover:border-emerald-300"
+                  >
+                    <GitPullRequest className="size-3 text-emerald-600" />
+                    PR {task.prNumber}
+                  </button>
+                ) : (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200/80 bg-emerald-50 px-2 py-0.5 font-medium tabular-nums text-emerald-700">
+                    <GitPullRequest className="size-3 text-emerald-600" />
+                    PR {task.prNumber}
+                  </span>
+                )
+              )}
+              {hasCompletionNote && (
+                <span className="min-w-0 flex-1 truncate text-zinc-500" title={task.completionNote}>
+                  {task.completionNote}
+                </span>
+              )}
+            </div>
+          )}
+
           <Collapsible open={open}>
             <CollapsibleContent>
               {hasMeta && task.done && metaRow}
+
+              {hasCompletionNote && (
+                <div className="mt-3 rounded-xl border border-hairline bg-subtle px-3.5 py-2.5 text-ui text-zinc-700">
+                  <div className="mb-1 flex items-center gap-1.5 text-meta font-medium text-zinc-500">
+                    <CheckCircle2 className="size-3.5 text-emerald-600" />
+                    <span>完成说明</span>
+                    {task.completedBy === 'ai' && (
+                      <span className="rounded-full border border-hairline bg-white px-1.5 py-px text-[11px] text-zinc-500">
+                        AI 登记
+                      </span>
+                    )}
+                  </div>
+                  <p className="whitespace-pre-wrap text-ui text-zinc-700">{task.completionNote}</p>
+                </div>
+              )}
 
               {hasQuestions && (
                 <div

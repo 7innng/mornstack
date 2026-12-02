@@ -10,6 +10,7 @@ import type {
   Batch,
   CleanupResult,
   CompletionEvent,
+  ControlStatus,
   DateContext,
   GatewayInfo,
   ImageData,
@@ -28,6 +29,7 @@ import type {
   RuntimeInfo,
   Settings,
   SettingsInput,
+  SkillInstallResult,
   StorageStats,
   TodoItem,
   UpdateTodoInput,
@@ -36,9 +38,11 @@ import type {
 export const EVENTS = {
   planProgress: 'plan:progress',
   planCompleted: 'plan:completed',
+  planUpdated: 'plan:updated',
   planFailed: 'plan:failed',
   loginStatus: 'login:status',
   projectProfile: 'project:profile',
+  projectUpdated: 'project:updated',
   todoRouted: 'todo:routed',
   todoCreated: 'todo:created',
   queueUpdated: 'queue:updated',
@@ -59,6 +63,11 @@ export const api = {
 
   updateProject: async (projectId: string, input: ProjectInput): Promise<Project> => {
     const res = await AppBindings.UpdateProject(projectId, model.ProjectInput.createFrom(input));
+    return res as unknown as Project;
+  },
+
+  setProjectPRMode: async (projectId: string, enabled: boolean): Promise<Project> => {
+    const res = await AppBindings.SetProjectPRMode(projectId, enabled);
     return res as unknown as Project;
   },
 
@@ -206,6 +215,28 @@ export const api = {
     return res as unknown as PlanTask;
   },
 
+  updateTaskCompletionMeta: async (
+    taskId: string,
+    prNumber: string,
+    prUrl: string,
+    note: string,
+  ): Promise<Batch> => {
+    const res = await AppBindings.UpdateTaskCompletionMeta(taskId, prNumber, prUrl, note);
+    return res as unknown as Batch;
+  },
+
+  getControlStatus: async (): Promise<ControlStatus> => {
+    const res = await AppBindings.GetControlStatus();
+    return res as unknown as ControlStatus;
+  },
+
+  installAISkill: async (target: string): Promise<SkillInstallResult> => {
+    const res = await AppBindings.InstallAISkill(target);
+    return res as unknown as SkillInstallResult;
+  },
+
+  getAISkillInstallPrompt: (): Promise<string> => AppBindings.GetAISkillInstallPrompt(),
+
   deleteTask: async (taskId: string): Promise<Batch> => {
     const res = await AppBindings.DeleteTask(taskId);
     return res as unknown as Batch;
@@ -328,9 +359,11 @@ export const api = {
 export function subscribeEvents(handlers: {
   onProgress?: (event: ProgressEvent) => void;
   onCompleted?: (event: CompletionEvent) => void;
+  onPlanUpdated?: (batch: Batch) => void;
   onFailed?: (run: PlanRun) => void;
   onLoginStatus?: (status: LoginStatus) => void;
   onProjectProfile?: (event: ProjectProfileEvent) => void;
+  onProjectUpdated?: (project: Project) => void;
   onTodoRouted?: (todo: TodoItem) => void;
   onTodoCreated?: (todo: TodoItem) => void;
   onQueueUpdated?: (snapshot: QueueSnapshot) => void;
@@ -342,6 +375,9 @@ export function subscribeEvents(handlers: {
   if (handlers.onCompleted) {
     unsubs.push(EventsOn(EVENTS.planCompleted, (payload: CompletionEvent) => handlers.onCompleted?.(payload)));
   }
+  if (handlers.onPlanUpdated) {
+    unsubs.push(EventsOn(EVENTS.planUpdated, (payload: Batch) => handlers.onPlanUpdated?.(payload)));
+  }
   if (handlers.onFailed) {
     unsubs.push(EventsOn(EVENTS.planFailed, (payload: PlanRun) => handlers.onFailed?.(payload)));
   }
@@ -352,6 +388,9 @@ export function subscribeEvents(handlers: {
     unsubs.push(
       EventsOn(EVENTS.projectProfile, (payload: ProjectProfileEvent) => handlers.onProjectProfile?.(payload)),
     );
+  }
+  if (handlers.onProjectUpdated) {
+    unsubs.push(EventsOn(EVENTS.projectUpdated, (payload: Project) => handlers.onProjectUpdated?.(payload)));
   }
   if (handlers.onTodoRouted) {
     unsubs.push(EventsOn(EVENTS.todoRouted, (payload: TodoItem) => handlers.onTodoRouted?.(payload)));

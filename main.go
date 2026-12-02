@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"embed"
 	"log/slog"
 	"os"
@@ -12,6 +13,8 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
 	"github.com/wailsapp/wails/v2/pkg/options/mac"
 	"github.com/wailsapp/wails/v2/pkg/options/windows"
+
+	"github.com/7innng/mornstack/internal/ctl"
 )
 
 //go:embed all:frontend/dist
@@ -28,6 +31,9 @@ func buildAppMenu() *menu.Menu {
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "ctl" {
+		os.Exit(ctl.Run(context.Background(), os.Args[2:], os.Stdout, os.Stderr))
+	}
 	initialWindow := loadWindowState()
 	app := NewApp()
 	app.winState = initialWindow

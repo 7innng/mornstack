@@ -251,6 +251,7 @@ export function TodayColumn(props: Props) {
                   key={s.project.id}
                   projectId={s.project.id}
                   name={s.project.name}
+                  prMode={Boolean(s.project.prMode)}
                   dates={dates}
                   date={date}
                   batch={s.batch}
@@ -272,6 +273,15 @@ export function TodayColumn(props: Props) {
                   onDismissQuestion={props.onDismissQuestion}
                   onJumpToTask={(taskId) =>
                     props.onJumpToTask({ taskId, projectId: s.project.id, date, number: 0, done: false })
+                  }
+                  onJumpToRelatedTask={(rel) =>
+                    props.onJumpToTask({
+                      taskId: rel.taskId,
+                      projectId: s.project.id,
+                      date: rel.targetDate || date,
+                      number: rel.number ?? 0,
+                      done: false,
+                    })
                   }
                   onJumpToTodo={(todoId) => props.onJumpToTodo(todoId)}
                   {...taskHandlers}

@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/7innng/mornstack/internal/media"
 	"github.com/7innng/mornstack/internal/model"
@@ -134,8 +136,59 @@ func (s *Service) GetLatestBatch(projectID, targetDate string) (*model.Batch, er
 }
 
 func (s *Service) SetTaskDone(taskID string, done bool) (model.Task, error) {
-	task, err := s.store.SetTaskDone(s.ctx, taskID, done)
+	_, task, err := s.store.CompleteTask(s.ctx, taskID, model.CompleteTaskInput{Done: done}, s.now())
 	return task, public(err)
+}
+
+func (s *Service) CompleteTask(taskID string, input model.CompleteTaskInput) (model.Batch, model.Task, error) {
+	batch, task, err := s.store.CompleteTask(s.ctx, taskID, input, s.now())
+	if err == nil {
+		s.send(PlanUpdated, batch)
+	}
+	return batch, task, public(err)
+}
+
+func (s *Service) CompleteTaskByNumber(projectID string, number int, input model.CompleteTaskInput) (model.Batch, model.Task, error) {
+	_, found, err := s.store.FindTaskByNumber(s.ctx, projectID, number)
+	if err != nil {
+		return model.Batch{}, model.Task{}, public(err)
+	}
+	return s.CompleteTask(found.ID, input)
+}
+
+func (s *Service) UpdateTaskCompletionMeta(taskID, prNumber, prURL, note string) (model.Batch, model.Task, error) {
+	batch, task, err := s.store.UpdateTaskCompletionMeta(s.ctx, taskID, prNumber, prURL, note)
+	if err == nil {
+		s.send(PlanUpdated, batch)
+	}
+	return batch, task, public(err)
+}
+
+func (s *Service) FindTaskByNumber(projectID string, number int) (model.Batch, model.Task, error) {
+	batch, task, err := s.store.FindTaskByNumber(s.ctx, projectID, number)
+	return batch, task, public(err)
+}
+
+func (s *Service) ListProjectBatches(projectID string) ([]model.Batch, error) {
+	batches, err := s.store.ListProjectBatches(s.ctx, projectID)
+	return batches, public(err)
+}
+
+func (s *Service) GetTodosByIDs(ids []string) ([]model.TodoItem, error) {
+	items, err := s.store.GetTodosByIDs(s.ctx, ids)
+	return items, public(err)
+}
+
+func (s *Service) ImageFilePath(img model.Image) (string, error) {
+	return s.archive.Path(img)
+}
+
+func (s *Service) DataDir() string {
+	return s.dataDir
+}
+
+func (s *Service) Now() time.Time {
+	return s.now()
 }
 
 func (s *Service) DeleteTask(taskID string) (model.Batch, error) {
@@ -344,7 +397,29 @@ func (s *Service) AskTaskQuestion(ctx context.Context, input model.AskTaskInput)
 	for _, im := range batch.SourceImages {
 		srcByID[im.ID] = im
 	}
-	for _, list := range [][]model.Task{targets, related} {
+	seedIDs := make([]string, 0, len(targets)+len(related))
+	for _, t := range targets {
+		seedIDs = append(seedIDs, t.ID)
+	}
+	for _, t := range related {
+		seedIDs = append(seedIDs, t.ID)
+	}
+	implicitIDs := findImplicitRelatedTaskIDs(seedIDs, batch.Plan.Tasks)
+	var implicitTasks []model.Task
+	if len(implicitIDs) > 0 {
+		taskByID := make(map[string]model.Task, len(batch.Plan.Tasks))
+		for _, t := range batch.Plan.Tasks {
+			taskByID[t.ID] = t
+		}
+		for _, iid := range implicitIDs {
+			if t, ok := taskByID[iid]; ok && !t.Done {
+				implicitTasks = append(implicitTasks, t)
+			}
+		}
+	}
+	otherDateTasks := s.listOtherDateUnfinished(project.ID, input.TargetDate, 16)
+
+	for _, list := range [][]model.Task{targets, related, implicitTasks} {
 		for _, t := range list {
 			for _, imgID := range t.ImageIDs {
 				if _, seen := imgPaths[imgID]; seen {
@@ -373,16 +448,18 @@ func (s *Service) AskTaskQuestion(ctx context.Context, input model.AskTaskInput)
 		codeHints = searchProjectCodeHints(project.Path, repoIdx, hintTodos)
 	}
 	req := planner.TaskQARequest{
-		Project:      project,
-		PageFiles:    repoIdx.PageFiles,
-		BackendFiles: repoIdx.BackendFiles,
-		CodeHints:    codeHints,
-		TargetTasks:  targets,
-		RelatedTasks: related,
-		Question:     question,
-		ExtraImages:  extraImages,
-		ImagePaths:   imgPaths,
-		ImageSizes:   imgSizes,
+		Project:              project,
+		PageFiles:            repoIdx.PageFiles,
+		BackendFiles:         repoIdx.BackendFiles,
+		CodeHints:            codeHints,
+		TargetTasks:          targets,
+		RelatedTasks:         related,
+		ImplicitRelatedTasks: implicitTasks,
+		OtherDateTasks:       otherDateTasks,
+		Question:             question,
+		ExtraImages:          extraImages,
+		ImagePaths:           imgPaths,
+		ImageSizes:           imgSizes,
 	}
 	if prof, perr := s.store.GetProjectProfile(s.ctx, project.ID); perr == nil {
 		req.Profile = &prof
@@ -552,7 +629,7 @@ func (s *Service) execute(job *job) {
 			StepDone: false,
 			Usage:    usage,
 		}, tracker)
-		plan, err = planner.ValidateWithContext(plan, snapshot.Todos, req.CarriedTasks)
+		plan, err = planner.ValidateWithRequest(plan, snapshot.Todos, req.CarriedTasks, req.OtherDateTasks)
 		if err == nil {
 			err = planner.ValidateRefreshScope(plan, req)
 		}
@@ -574,8 +651,10 @@ func (s *Service) request(snapshot store.Snapshot, includeCarried bool, connecti
 	// and expand to their unfinished dependency-connected neighborhood.
 	var targetTaskIDs []string
 	var relatedTaskIDs []string
+	var implicitRelatedTaskIDs []string
 	targetSet := make(map[string]bool)
 	relatedSet := make(map[string]bool)
+	implicitSet := make(map[string]bool)
 	if existing := snapshot.Existing; existing != nil {
 		unfinishedByID := make(map[string]model.Task, len(existing.Plan.Tasks))
 		for _, task := range existing.Plan.Tasks {
@@ -599,6 +678,13 @@ func (s *Service) request(snapshot store.Snapshot, includeCarried bool, connecti
 			for _, rid := range relatedTaskIDs {
 				relatedSet[rid] = true
 			}
+			seeds := make([]string, 0, len(targetTaskIDs)+len(relatedTaskIDs))
+			seeds = append(seeds, targetTaskIDs...)
+			seeds = append(seeds, relatedTaskIDs...)
+			implicitRelatedTaskIDs = findImplicitRelatedTaskIDs(seeds, existing.Plan.Tasks)
+			for _, iid := range implicitRelatedTaskIDs {
+				implicitSet[iid] = true
+			}
 		}
 	}
 
@@ -610,7 +696,7 @@ func (s *Service) request(snapshot store.Snapshot, includeCarried bool, connecti
 		if existing := snapshot.Existing; existing != nil {
 			if len(targetTaskIDs) > 0 {
 				for _, task := range existing.Plan.Tasks {
-					if !task.Done && (targetSet[task.ID] || relatedSet[task.ID]) {
+					if !task.Done && (targetSet[task.ID] || relatedSet[task.ID] || implicitSet[task.ID]) {
 						hintTodos = append(hintTodos, model.TodoItem{ID: task.ID, Text: task.Title + "\n" + task.Prompt})
 					}
 				}
@@ -625,17 +711,19 @@ func (s *Service) request(snapshot store.Snapshot, includeCarried bool, connecti
 		codeHints = searchProjectCodeHints(snapshot.Project.Path, repoIdx, hintTodos)
 	}
 	req := planner.Request{
-		Project:        snapshot.Project,
-		PageFiles:      repoIdx.PageFiles,
-		BackendFiles:   repoIdx.BackendFiles,
-		CodeHints:      codeHints,
-		TargetDate:     snapshot.Run.TargetDate,
-		Todos:          snapshot.Todos,
-		TargetTaskIDs:  targetTaskIDs,
-		RelatedTaskIDs: relatedTaskIDs,
-		IncludeCarried: includeCarried,
-		ImagePaths:     make(map[string]string),
-		ImageSizes:     make(map[string]int64),
+		Project:                snapshot.Project,
+		PageFiles:              repoIdx.PageFiles,
+		BackendFiles:           repoIdx.BackendFiles,
+		CodeHints:              codeHints,
+		TargetDate:             snapshot.Run.TargetDate,
+		Todos:                  snapshot.Todos,
+		TargetTaskIDs:          targetTaskIDs,
+		RelatedTaskIDs:         relatedTaskIDs,
+		ImplicitRelatedTaskIDs: implicitRelatedTaskIDs,
+		OtherDateTasks:         snapshot.OtherDateTasks,
+		IncludeCarried:         includeCarried,
+		ImagePaths:             make(map[string]string),
+		ImageSizes:             make(map[string]int64),
 	}
 	hasMemorySignal := false
 	for _, todo := range snapshot.Todos {
@@ -697,7 +785,7 @@ func (s *Service) request(snapshot store.Snapshot, includeCarried bool, connecti
 				continue
 			}
 			req.CarriedTasks = append(req.CarriedTasks, task)
-			attachTaskImgs := includeCarried || targetSet[task.ID] || relatedSet[task.ID]
+			attachTaskImgs := includeCarried || targetSet[task.ID] || relatedSet[task.ID] || implicitSet[task.ID]
 			if attachTaskImgs {
 				for _, imgID := range task.ImageIDs {
 					if image, ok := srcImageByID[imgID]; ok {
@@ -909,6 +997,147 @@ func (s *Service) finish(ctx context.Context, run model.PlanRun, plan *model.Pla
 	}
 	s.send(PlanFailed, finished)
 	s.emitQueue()
+}
+
+func (s *Service) listOtherDateUnfinished(projectID, excludeDate string, limit int) []model.CrossDayTask {
+	batches, err := s.store.ListProjectBatches(s.ctx, projectID)
+	if err != nil {
+		return nil
+	}
+	out := make([]model.CrossDayTask, 0)
+	for _, b := range batches {
+		if b.TargetDate == excludeDate {
+			continue
+		}
+		for _, t := range b.Plan.Tasks {
+			if t.Done {
+				continue
+			}
+			excerpt := strings.TrimSpace(t.Prompt)
+			if len(excerpt) > 480 {
+				excerpt = truncateUTF8Bytes(excerpt, 480) + "…"
+			}
+			out = append(out, model.CrossDayTask{
+				TaskID:     t.ID,
+				Number:     t.Number,
+				TargetDate: b.TargetDate,
+				Title:      t.Title,
+				Prompt:     excerpt,
+				Evidence:   t.Evidence,
+				Blocked:    t.Blocked,
+			})
+			if len(out) >= limit {
+				return out
+			}
+		}
+	}
+	return out
+}
+
+// findImplicitRelatedTaskIDs identifies unfinished sibling tasks in the same
+// batch that have no explicit dependency edge to seedIDs yet share files,
+// sources, or domain rules/fields (e.g. a quote formula change and an export
+// summary sharing the same business rule).
+func findImplicitRelatedTaskIDs(seedIDs []string, tasks []model.Task) []string {
+	if len(seedIDs) == 0 || len(tasks) == 0 {
+		return nil
+	}
+	seedSet := make(map[string]bool, len(seedIDs))
+	for _, id := range seedIDs {
+		seedSet[id] = true
+	}
+
+	seedFiles := make(map[string]bool)
+	seedDirs := make(map[string]bool)
+	seedSources := make(map[string]bool)
+	seedTerms := make(map[string]searchTerm)
+
+	isGenericDir := func(d string) bool {
+		switch strings.ToLower(d) {
+		case "", ".", "src", "web", "frontend", "backend", "internal", "pkg", "cmd", "app", "lib":
+			return true
+		}
+		return false
+	}
+
+	for _, t := range tasks {
+		if !seedSet[t.ID] || t.Done {
+			continue
+		}
+		for _, ev := range t.Evidence {
+			p := strings.ToLower(strings.TrimSpace(ev.Path))
+			if p == "" {
+				continue
+			}
+			seedFiles[p] = true
+			if dir := filepath.ToSlash(filepath.Dir(p)); !isGenericDir(dir) {
+				seedDirs[dir] = true
+			}
+		}
+		for _, sid := range t.SourceIDs {
+			if sid != "" {
+				seedSources[sid] = true
+			}
+		}
+		for _, term := range extractSearchTerms([]model.TodoItem{{ID: t.ID, Text: t.Title + "\n" + t.Prompt}}) {
+			seedTerms[term.needle] = term
+		}
+	}
+
+	var implicit []string
+	for _, cand := range tasks {
+		if cand.Done || seedSet[cand.ID] {
+			continue
+		}
+		matched := false
+		for _, ev := range cand.Evidence {
+			p := strings.ToLower(strings.TrimSpace(ev.Path))
+			if seedFiles[p] {
+				matched = true
+				break
+			}
+		}
+		if !matched && len(seedTerms) > 0 {
+			candTerms := extractSearchTerms([]model.TodoItem{{ID: cand.ID, Text: cand.Title + "\n" + cand.Prompt}})
+			sharedCount := 0
+			strongTermMatch := false
+			seen := make(map[string]bool)
+			for _, term := range candTerms {
+				if seen[term.needle] {
+					continue
+				}
+				seen[term.needle] = true
+				if _, ok := seedTerms[term.needle]; ok {
+					sharedCount++
+					if (!term.ascii && utf8.RuneCountInString(term.display) >= 3) || (term.ascii && len(term.needle) >= 6) {
+						strongTermMatch = true
+					}
+				}
+			}
+			sameDir := false
+			for _, ev := range cand.Evidence {
+				p := strings.ToLower(strings.TrimSpace(ev.Path))
+				if dir := filepath.ToSlash(filepath.Dir(p)); seedDirs[dir] {
+					sameDir = true
+					break
+				}
+			}
+			sameSource := false
+			for _, sid := range cand.SourceIDs {
+				if seedSources[sid] {
+					sameSource = true
+					break
+				}
+			}
+			if sharedCount >= 2 || strongTermMatch || ((sameDir || sameSource) && sharedCount >= 1) {
+				matched = true
+			}
+		}
+		if matched {
+			implicit = append(implicit, cand.ID)
+		}
+	}
+	return implicit
 }
 
 func (s *Service) tick(ctx context.Context) {

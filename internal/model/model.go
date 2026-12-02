@@ -27,6 +27,7 @@ const (
 	Canceled           Code = "canceled"
 	Superseded         Code = "superseded"
 	Interrupted        Code = "interrupted"
+	PRRequired         Code = "pr_required"
 	Internal           Code = "internal"
 )
 
@@ -54,13 +55,15 @@ type Project struct {
 	ID        string    `json:"id"`
 	Name      string    `json:"name"`
 	Path      string    `json:"path"`
+	PRMode    bool      `json:"prMode,omitempty"`
 	CreatedAt time.Time `json:"createdAt"`
 	UpdatedAt time.Time `json:"updatedAt"`
 }
 
 type ProjectInput struct {
-	Name string `json:"name"`
-	Path string `json:"path"`
+	Name   string `json:"name"`
+	Path   string `json:"path"`
+	PRMode bool   `json:"prMode,omitempty"`
 }
 
 type DateChoice string
@@ -284,25 +287,60 @@ type TaskQA struct {
 	CreatedAt           time.Time  `json:"createdAt"`
 }
 
+type RelatedTaskRef struct {
+	TaskID     string `json:"taskId"`
+	Number     int    `json:"number,omitempty"`
+	TargetDate string `json:"targetDate,omitempty"`
+	Title      string `json:"title,omitempty"`
+	Reason     string `json:"reason"`
+}
+
+type CrossDayTask struct {
+	TaskID     string     `json:"taskId"`
+	Number     int        `json:"number,omitempty"`
+	TargetDate string     `json:"targetDate"`
+	Title      string     `json:"title"`
+	Prompt     string     `json:"prompt,omitempty"`
+	Evidence   []Evidence `json:"evidence,omitempty"`
+	Blocked    bool       `json:"blocked,omitempty"`
+}
+
 type Task struct {
-	ID                 string     `json:"id"`
-	Title              string     `json:"title"`
-	Prompt             string     `json:"prompt"`
-	SourceIDs          []string   `json:"sourceIds"`
-	ImageIDs           []string   `json:"imageIds"`
-	DependencyIDs      []string   `json:"dependencyIds"`
-	Evidence           []Evidence `json:"evidence"`
-	Discussions        []TaskQA   `json:"discussions,omitempty"`
-	Blocked            bool       `json:"blocked"`
-	Done               bool       `json:"done"`
-	DoneOrder          int        `json:"doneOrder,omitempty"`
-	CarriedFrom        string     `json:"carriedFrom,omitempty"`
-	ReplacesCarriedIDs []string   `json:"replacesCarriedIds,omitempty"`
+	ID                 string           `json:"id"`
+	Number             int              `json:"number,omitempty"`
+	Title              string           `json:"title"`
+	Prompt             string           `json:"prompt"`
+	SourceIDs          []string         `json:"sourceIds"`
+	ImageIDs           []string         `json:"imageIds"`
+	DependencyIDs      []string         `json:"dependencyIds"`
+	Evidence           []Evidence       `json:"evidence"`
+	Discussions        []TaskQA         `json:"discussions,omitempty"`
+	RelatedTasks       []RelatedTaskRef `json:"relatedTasks,omitempty"`
+	Blocked            bool             `json:"blocked"`
+	Done               bool             `json:"done"`
+	DoneOrder          int              `json:"doneOrder,omitempty"`
+	PRNumber           string           `json:"prNumber,omitempty"`
+	PRURL              string           `json:"prUrl,omitempty"`
+	CompletionNote     string           `json:"completionNote,omitempty"`
+	CompletedBy        string           `json:"completedBy,omitempty"`
+	CompletedAt        *time.Time       `json:"completedAt,omitempty"`
+	CarriedFrom        string           `json:"carriedFrom,omitempty"`
+	ReplacesCarriedIDs []string         `json:"replacesCarriedIds,omitempty"`
+}
+
+type CompleteTaskInput struct {
+	Done           bool   `json:"done"`
+	PRNumber       string `json:"prNumber,omitempty"`
+	PRURL          string `json:"prUrl,omitempty"`
+	CompletionNote string `json:"completionNote,omitempty"`
+	CompletedBy    string `json:"completedBy,omitempty"`
+	EnforcePRMode  bool   `json:"enforcePrMode,omitempty"`
 }
 
 type CarriedTaskUpdate struct {
-	ID               string   `json:"id"`
-	AddDependencyIDs []string `json:"addDependencyIds"`
+	ID                  string   `json:"id"`
+	AddDependencyIDs    []string `json:"addDependencyIds"`
+	RemoveDependencyIDs []string `json:"removeDependencyIds,omitempty"`
 }
 
 type Question struct {
@@ -370,4 +408,15 @@ type CleanupResult struct {
 	DeletedPlans   int   `json:"deletedPlans"`
 	DeletedRuns    int   `json:"deletedRuns"`
 	ReclaimedBytes int64 `json:"reclaimedBytes"`
+}
+
+type SkillInstallResult struct {
+	Target string `json:"target"`
+	Path   string `json:"path"`
+}
+
+type ControlStatus struct {
+	Running     bool   `json:"running"`
+	URL         string `json:"url,omitempty"`
+	ControlFile string `json:"controlFile,omitempty"`
 }

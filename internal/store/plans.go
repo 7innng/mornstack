@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -15,10 +16,11 @@ import (
 )
 
 type Snapshot struct {
-	Project  model.Project
-	Todos    []model.TodoItem
-	Run      model.PlanRun
-	Existing *model.Batch
+	Project        model.Project
+	Todos          []model.TodoItem
+	Run            model.PlanRun
+	Existing       *model.Batch
+	OtherDateTasks []model.CrossDayTask
 }
 
 // Claim takes the input snapshot and claims its revision in one write transaction.
@@ -315,7 +317,71 @@ func publishedTask(ctx context.Context, db queryer, id string) (model.Batch, mod
 	return model.Batch{}, model.Task{}, model.NewError(model.NotFound, "The task no longer belongs to the latest plan.")
 }
 
+var (
+	prURLNumRe  = regexp.MustCompile(`(?i)/(?:pull|pulls|merge_requests)/(\d+)(?:[/?#].*)?$`)
+	prDigitsRe  = regexp.MustCompile(`^(?:pr|mr)?[\s#!-]*(\d+)$`)
+	gitlabMRRe  = regexp.MustCompile(`^!(\d+)$`)
+)
+
+func truncateUTF8Bytes(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	cut := 0
+	for i := range s {
+		if i > maxBytes {
+			break
+		}
+		cut = i
+	}
+	return strings.TrimSpace(s[:cut])
+}
+
+func normalizePRRef(rawNumber, rawURL string) (string, string) {
+	num := strings.TrimSpace(rawNumber)
+	u := strings.TrimSpace(rawURL)
+	if u == "" && (strings.HasPrefix(strings.ToLower(num), "http://") || strings.HasPrefix(strings.ToLower(num), "https://")) {
+		u = num
+		if m := prURLNumRe.FindStringSubmatch(num); len(m) == 2 {
+			if strings.Contains(strings.ToLower(num), "/merge_requests/") {
+				num = "!" + m[1]
+			} else {
+				num = "#" + m[1]
+			}
+		}
+	}
+	if num == "" && u != "" {
+		if m := prURLNumRe.FindStringSubmatch(u); len(m) == 2 {
+			if strings.Contains(strings.ToLower(u), "/merge_requests/") {
+				num = "!" + m[1]
+			} else {
+				num = "#" + m[1]
+			}
+		}
+	}
+	if num != "" {
+		if m := gitlabMRRe.FindStringSubmatch(num); len(m) == 2 {
+			num = "!" + m[1]
+		} else if m := prDigitsRe.FindStringSubmatch(strings.ToLower(num)); len(m) == 2 {
+			num = "#" + m[1]
+		}
+	}
+	if len(num) > 64 {
+		num = num[:64]
+	}
+	if len(u) > 512 {
+		u = u[:512]
+	}
+	return num, u
+}
+
 func (s *Store) SetTaskDone(ctx context.Context, id string, done bool) (model.Task, error) {
+	_, task, err := s.CompleteTask(ctx, id, model.CompleteTaskInput{Done: done}, time.Now())
+	return task, err
+}
+
+func (s *Store) CompleteTask(ctx context.Context, id string, input model.CompleteTaskInput, now time.Time) (model.Batch, model.Task, error) {
+	var updatedBatch model.Batch
 	var task model.Task
 	err := s.transaction(ctx, func(tx *sql.Tx) error {
 		batch, found, err := publishedTask(ctx, tx, id)
@@ -323,11 +389,36 @@ func (s *Store) SetTaskDone(ctx context.Context, id string, done bool) (model.Ta
 			return err
 		}
 		task = found
-		if done && task.Blocked {
+		if input.Done && task.Blocked {
 			return model.NewError(model.Conflict, "A blocked task cannot be marked done.")
 		}
+		prNum, prURL := normalizePRRef(input.PRNumber, input.PRURL)
+		note := truncateUTF8Bytes(strings.TrimSpace(input.CompletionNote), 2000)
+		if input.Done && input.EnforcePRMode {
+			project, err := readOne[model.Project](tx.QueryRowContext(ctx, "SELECT payload FROM projects WHERE id=?", batch.ProjectID))
+			if err != nil {
+				return err
+			}
+			if project.PRMode {
+				effPR := prNum
+				if effPR == "" {
+					effPR = task.PRNumber
+				}
+				effNote := note
+				if effNote == "" {
+					effNote = task.CompletionNote
+				}
+				if effPR == "" || effNote == "" {
+					label := task.ID
+					if task.Number > 0 {
+						label = fmt.Sprintf("#%d", task.Number)
+					}
+					return model.NewError(model.PRRequired, fmt.Sprintf("该项目已开启 PR 模式，完成任务 %s 前必须登记 PR 编号（--pr）并说明完成情况（--note）。", label))
+				}
+			}
+		}
 		switch {
-		case done && !task.Done:
+		case input.Done && !task.Done:
 			maxOrder := 0
 			for _, other := range batch.Plan.Tasks {
 				if other.Done && other.DoneOrder > maxOrder {
@@ -336,11 +427,30 @@ func (s *Store) SetTaskDone(ctx context.Context, id string, done bool) (model.Ta
 			}
 			task.Done = true
 			task.DoneOrder = maxOrder + 1
-		case !done:
+			ts := now
+			task.CompletedAt = &ts
+		case !input.Done:
 			task.Done = false
 			task.DoneOrder = 0
+			task.CompletedAt = nil
 		default:
 			task.Done = true
+			if task.CompletedAt == nil {
+				ts := now
+				task.CompletedAt = &ts
+			}
+		}
+		if prNum != "" {
+			task.PRNumber = prNum
+		}
+		if prURL != "" {
+			task.PRURL = prURL
+		}
+		if note != "" {
+			task.CompletionNote = note
+		}
+		if by := strings.TrimSpace(input.CompletedBy); by != "" {
+			task.CompletedBy = by
 		}
 		for i := range batch.Plan.Tasks {
 			if batch.Plan.Tasks[i].ID == task.ID {
@@ -353,10 +463,140 @@ func (s *Store) SetTaskDone(ctx context.Context, id string, done bool) (model.Ta
 		if err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, "UPDATE plans SET payload=? WHERE project_id=? AND target_date=?", data, batch.ProjectID, batch.TargetDate)
-		return err
+		if _, err := tx.ExecContext(ctx, "UPDATE plans SET payload=? WHERE project_id=? AND target_date=?", data, batch.ProjectID, batch.TargetDate); err != nil {
+			return err
+		}
+		var revision int64
+		if err := tx.QueryRowContext(ctx, "SELECT revision FROM buckets WHERE project_id=? AND target_date=?", batch.ProjectID, batch.TargetDate).Scan(&revision); err == nil {
+			batch.CurrentInputRevision = revision
+		}
+		updatedBatch = batch
+		return nil
 	})
-	return task, err
+	return updatedBatch, task, err
+}
+
+func (s *Store) UpdateTaskCompletionMeta(ctx context.Context, id, rawPRNumber, rawPRURL, rawNote string) (model.Batch, model.Task, error) {
+	var updatedBatch model.Batch
+	var task model.Task
+	err := s.transaction(ctx, func(tx *sql.Tx) error {
+		batch, found, err := publishedTask(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		task = found
+		prNum, prURL := normalizePRRef(rawPRNumber, rawPRURL)
+		note := truncateUTF8Bytes(strings.TrimSpace(rawNote), 2000)
+		task.PRNumber = prNum
+		task.PRURL = prURL
+		task.CompletionNote = note
+		for i := range batch.Plan.Tasks {
+			if batch.Plan.Tasks[i].ID == task.ID {
+				batch.Plan.Tasks[i] = task
+				break
+			}
+		}
+		data, err := json.Marshal(batch)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE plans SET payload=? WHERE project_id=? AND target_date=?", data, batch.ProjectID, batch.TargetDate); err != nil {
+			return err
+		}
+		var revision int64
+		if err := tx.QueryRowContext(ctx, "SELECT revision FROM buckets WHERE project_id=? AND target_date=?", batch.ProjectID, batch.TargetDate).Scan(&revision); err == nil {
+			batch.CurrentInputRevision = revision
+		}
+		updatedBatch = batch
+		return nil
+	})
+	return updatedBatch, task, err
+}
+
+func (s *Store) FindTaskByNumber(ctx context.Context, projectID string, number int) (model.Batch, model.Task, error) {
+	if number <= 0 {
+		return model.Batch{}, model.Task{}, model.NewError(model.InvalidInput, "Task number must be a positive integer.")
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT plans.payload, coalesce(buckets.revision, 1)
+		FROM plans LEFT JOIN buckets USING(project_id, target_date)
+		WHERE plans.project_id=?
+		ORDER BY plans.target_date DESC`, projectID)
+	if err != nil {
+		return model.Batch{}, model.Task{}, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var data []byte
+		var revision int64
+		if err := rows.Scan(&data, &revision); err != nil {
+			return model.Batch{}, model.Task{}, err
+		}
+		var batch model.Batch
+		if err := json.Unmarshal(data, &batch); err != nil {
+			return model.Batch{}, model.Task{}, err
+		}
+		batch.CurrentInputRevision = revision
+		for _, t := range batch.Plan.Tasks {
+			if t.Number == number {
+				return batch, t, nil
+			}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return model.Batch{}, model.Task{}, err
+	}
+	return model.Batch{}, model.Task{}, model.NewError(model.NotFound, fmt.Sprintf("未在该项目中找到编号为 #%d 的任务。", number))
+}
+
+func (s *Store) ListProjectBatches(ctx context.Context, projectID string) ([]model.Batch, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT plans.payload, coalesce(buckets.revision, 1)
+		FROM plans LEFT JOIN buckets USING(project_id, target_date)
+		WHERE plans.project_id=?
+		ORDER BY plans.target_date DESC`, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := make([]model.Batch, 0)
+	for rows.Next() {
+		var data []byte
+		var revision int64
+		if err := rows.Scan(&data, &revision); err != nil {
+			return nil, err
+		}
+		var batch model.Batch
+		if err := json.Unmarshal(data, &batch); err != nil {
+			return nil, err
+		}
+		batch.CurrentInputRevision = revision
+		result = append(result, batch)
+	}
+	return result, rows.Err()
+}
+
+func (s *Store) GetTodosByIDs(ctx context.Context, ids []string) ([]model.TodoItem, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	out := make([]model.TodoItem, 0, len(ids))
+	seen := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		item, err := todo(ctx, s.db, id)
+		if err != nil {
+			if model.PublicError(err).Code == model.NotFound {
+				continue
+			}
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	return out, nil
 }
 
 func recomputeBatchBlocked(batch *model.Batch) {
@@ -888,17 +1128,22 @@ func (s *Store) DeferTaskToPlan(ctx context.Context, taskID, targetDate, newID s
 				ev = []model.Evidence{}
 			}
 			carriedTasks = append(carriedTasks, model.Task{
-				ID:            idMap[t.ID],
-				Title:         t.Title,
-				Prompt:        t.Prompt,
-				SourceIDs:     []string{},
-				ImageIDs:      imgs,
-				DependencyIDs: deps,
-				Evidence:      ev,
-				Discussions:   append([]model.TaskQA(nil), t.Discussions...),
-				Blocked:       t.Blocked,
-				Done:          false,
-				CarriedFrom:   carriedFrom,
+				ID:             idMap[t.ID],
+				Number:         t.Number,
+				Title:          t.Title,
+				Prompt:         t.Prompt,
+				SourceIDs:      []string{},
+				ImageIDs:       imgs,
+				DependencyIDs:  deps,
+				Evidence:       ev,
+				Discussions:    append([]model.TaskQA(nil), t.Discussions...),
+				RelatedTasks:   append([]model.RelatedTaskRef(nil), t.RelatedTasks...),
+				Blocked:        t.Blocked,
+				Done:           false,
+				PRNumber:       t.PRNumber,
+				PRURL:          t.PRURL,
+				CompletionNote: t.CompletionNote,
+				CarriedFrom:    carriedFrom,
 			})
 		}
 
@@ -1083,10 +1328,63 @@ func (s *Store) LoadSnapshot(ctx context.Context, run model.PlanRun) (Snapshot, 
 		}
 		if run.Trigger == model.Manual {
 			snapshot.Todos, err = s.addOrphanInputs(ctx, tx, snapshot)
+			if err != nil {
+				return err
+			}
 		}
+		snapshot.OtherDateTasks, err = listOtherDateUnfinishedTasks(ctx, tx, run.ProjectID, run.TargetDate, 24)
 		return err
 	})
 	return snapshot, err
+}
+
+func listOtherDateUnfinishedTasks(ctx context.Context, db queryer, projectID, excludeDate string, limit int) ([]model.CrossDayTask, error) {
+	if limit <= 0 {
+		limit = 24
+	}
+	rows, err := db.QueryContext(ctx, `
+		SELECT target_date, payload FROM plans
+		WHERE project_id=? AND target_date<>?
+		ORDER BY abs(julianday(target_date) - julianday(?)), target_date DESC
+		LIMIT 14`, projectID, excludeDate, excludeDate)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]model.CrossDayTask, 0)
+	for rows.Next() {
+		var date string
+		var payload []byte
+		if err := rows.Scan(&date, &payload); err != nil {
+			return nil, err
+		}
+		var batch model.Batch
+		if err := json.Unmarshal(payload, &batch); err != nil {
+			return nil, err
+		}
+		for _, t := range batch.Plan.Tasks {
+			if t.Done {
+				continue
+			}
+			promptExcerpt := strings.TrimSpace(t.Prompt)
+			if len(promptExcerpt) > 480 {
+				promptExcerpt = truncateUTF8Bytes(promptExcerpt, 480) + "…"
+			}
+			out = append(out, model.CrossDayTask{
+				TaskID:     t.ID,
+				Number:     t.Number,
+				TargetDate: date,
+				Title:      t.Title,
+				Prompt:     promptExcerpt,
+				Evidence:   t.Evidence,
+				Blocked:    t.Blocked,
+			})
+			if len(out) >= limit {
+				return out, nil
+			}
+		}
+	}
+	return out, rows.Err()
 }
 
 // ValidateUnfinishedTargets verifies that every targeted task exists in the

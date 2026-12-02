@@ -11,9 +11,11 @@ import (
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
+	"github.com/7innng/mornstack/internal/control"
 	"github.com/7innng/mornstack/internal/model"
 	"github.com/7innng/mornstack/internal/planner"
 	"github.com/7innng/mornstack/internal/service"
+	"github.com/7innng/mornstack/skills"
 )
 
 // DateContext provides the host's local today/tomorrow YYYY-MM-DD dates so the
@@ -28,6 +30,7 @@ type App struct {
 	mu       sync.RWMutex
 	ctx      context.Context
 	svc      *service.Service
+	ctrl     *control.Server
 	initErr  error
 	winMu    sync.Mutex
 	winReady bool
@@ -69,6 +72,14 @@ func (a *App) Startup(ctx context.Context) {
 		slog.Error("mornstack service startup failed", "error", err)
 		return
 	}
+	ctrl, ctrlErr := control.Start(svc)
+	if ctrlErr != nil {
+		slog.Warn("mornstack local control server failed to start", "error", ctrlErr)
+	} else {
+		a.mu.Lock()
+		a.ctrl = ctrl
+		a.mu.Unlock()
+	}
 	a.startDesktopAccessory()
 }
 
@@ -78,10 +89,17 @@ func (a *App) Shutdown(_ context.Context) {
 
 	a.mu.Lock()
 	svc := a.svc
+	ctrl := a.ctrl
 	a.svc = nil
+	a.ctrl = nil
 	a.ctx = nil
 	a.mu.Unlock()
 
+	if ctrl != nil {
+		if err := ctrl.Close(); err != nil {
+			slog.Warn("mornstack control server close error", "error", err)
+		}
+	}
 	if svc != nil {
 		if err := svc.Close(); err != nil {
 			slog.Warn("mornstack service close error", "error", err)
@@ -344,12 +362,48 @@ func (a *App) ListBatchesByDate(targetDate string) ([]model.Batch, error) {
 	return batches, nil
 }
 
+func (a *App) SetProjectPRMode(projectID string, enabled bool) (model.Project, error) {
+	svc, _, err := a.ready()
+	if err != nil {
+		return model.Project{}, err
+	}
+	return svc.SetProjectPRMode(projectID, enabled)
+}
+
 func (a *App) SetTaskDone(taskID string, done bool) (model.Task, error) {
 	svc, _, err := a.ready()
 	if err != nil {
 		return model.Task{}, err
 	}
 	return svc.SetTaskDone(taskID, done)
+}
+
+func (a *App) UpdateTaskCompletionMeta(taskID, prNumber, prURL, note string) (model.Batch, error) {
+	svc, _, err := a.ready()
+	if err != nil {
+		return model.Batch{}, err
+	}
+	batch, _, err := svc.UpdateTaskCompletionMeta(taskID, prNumber, prURL, note)
+	return batch, err
+}
+
+func (a *App) GetControlStatus() model.ControlStatus {
+	a.mu.RLock()
+	ctrl := a.ctrl
+	a.mu.RUnlock()
+	return ctrl.Status()
+}
+
+func (a *App) InstallAISkill(target string) (model.SkillInstallResult, error) {
+	return skills.Install(target)
+}
+
+func (a *App) GetAISkillInstallPrompt() (string, error) {
+	svc, _, err := a.ready()
+	if err != nil {
+		return "", err
+	}
+	return skills.BuildUniversalInstallPrompt(svc.DataDir())
 }
 
 func (a *App) DeleteTask(taskID string) (model.Batch, error) {

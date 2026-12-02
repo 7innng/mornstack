@@ -8,7 +8,7 @@
   </p>
 
   <p>
-    支持 API 直连内置只读工具与本地 Codex CLI 验证沙箱的异步 AI 预规划桌面工具。
+    支持 API 直连只读工具与本地 Codex 沙箱、固定项目级 <code>#n</code> 编号、以及外部 AI Skill 联动与项目 PR 模式的异步 AI 预规划桌面工具。
   </p>
 
   <p>
@@ -37,14 +37,14 @@
 
 真正消耗精力的从来不是让 Coding Agent 写代码，而是**频繁上下文切换**：把杂乱反馈映射回真实代码库、判断哪些改动该合在一起或拆开做、排好依赖顺序，再整理成清晰无歧义的 Prompt。
 
-**Mornstack** 是一款安静驻留在菜单栏的异步 **AI 预规划器**：白天随时把聊天记录和截图丢进去，后台通过**API 直连内置只读文件工具**或本地 **Codex CLI 只读沙箱**通读项目源码，自动完成**合并、拆分、依赖排序与缺信息预警**；次日打开软件，一条条复制即可直接开干。
+**Mornstack** 是一款安静驻留在菜单栏的异步 **AI 预规划器**：白天随时把聊天记录和截图丢进去，后台通过**API 直连内置只读文件工具**或本地 **Codex CLI 只读沙箱**通读项目源码，自动完成**合并、拆分、依赖梳理与跨天关联**；次日打开软件，不仅能逐条复制开干，还能通过内置 **AI Skill** 直接让 Claude Code、Codex、Antigravity、Cursor 等外部 AI 读取原文与截图并按固定 `#n` 编号直接打卡完成。
 
 ```mermaid
 flowchart LR
     A["零散聊天与截图<br/>⌘⇧M 快捷收集 / ⌘V 粘贴"] --> B["收件箱与自动归类<br/>自学习项目画像"]
     B --> C["只读源码核实<br/>API 直连工具 / Codex 沙箱"]
-    C --> D["智能整理决策<br/>合并 · 拆分 · 排序 · 澄清"]
-    D --> E["晨间执行堆栈<br/>复制 Prompt · @#n 问答 · 勾选"]
+    C --> D["智能整理决策<br/>合并 · 拆分 · 同域联动 · 跨天关联"]
+    D --> E["晨间执行堆栈<br/>固定 #n · AI Skill · PR 模式"]
 ```
 
 ---
@@ -68,23 +68,23 @@ flowchart LR
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <h3>懂代码的智能拆解与排序</h3>
+      <h3>固定 <code>#n</code> 任务编号与跨天关联提示</h3>
       <p>
-        规划前先只读核实真实前后端源码：把涉及同一组件/模块的零散反馈<strong>合并</strong>，把无关域或不同风险的改动<strong>拆分</strong>，按拓扑依赖<strong>排序</strong>，缺少关键条件时生成<strong>阻塞澄清问题</strong>而非臆测。
+        任务编号与卡片展示顺序彻底分离：同一项目内每条任务生成即获永久递增 <code>#n</code>，完成、撤销、顺延到明天或一对一重生成均不改号。同项目其他日期未完成任务会作为只读上下文参与规划，卡片上显示可点击的「与昨日 #12 相关」提示，绝不擅自改日期。
       </p>
     </td>
     <td width="50%" valign="top">
-      <h3>增量重排与 <code>@#n</code> 任务问答</h3>
+      <h3>更聪明的规划：同域联动与解除过时依赖</h3>
       <p>
-        新增截图或回答澄清后自动增量更新计划，稳妥保留已完成任务。在输入框使用 <code>@#n</code> 引用未完成任务，可基于源码直接提问（附带 <code>文件:行号</code> 证据），或按需定向调整该任务及其未完成关联项。
+        定向 <code>@#n</code> 调整不仅沿显式依赖查找，还会自动识别涉及同一文件、接口或业务规则的未完成关联任务（受影响但不强制串行）；重新规划时可主动解除已过时的前置依赖，并继续在缺关键信息时提出阻塞澄清问题。
       </p>
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <h3>实时进度流与优雅执行卡片</h3>
+      <h3>外部 AI Skill 联动与项目 PR 模式</h3>
       <p>
-        规划、画像与问答全程展示四阶段进度（<em>准备 · 探索代码 · 生成计划 · 校验</em>）与脱敏步骤轨迹。任务卡片支持原始截图/消息溯源、一键复制可执行 Prompt、顺滑完成动画与持久化完成顺序。
+        内置本地认证控制接口与零依赖通用 Skill，可一键安装到 <strong>Claude Code</strong>、<strong>Codex</strong>、<strong>Antigravity</strong>，或复制通用安装提示词给 Cursor / Windsurf / Cline 等任意 AI。支持按项目开启 <strong>PR 模式</strong>，强制外部 AI 完成 <code>#n</code> 时登记 PR 编号与完成说明并实时回显到卡片。
       </p>
     </td>
     <td width="50%" valign="top">
@@ -98,6 +98,23 @@ flowchart LR
 
 ---
 
+## AI Skill 联动与项目 PR 模式
+
+Mornstack 运行时会自动在本机环回地址（`127.0.0.1`）启动带随机 Bearer Token 的控制服务（连接配置以 `0600` 权限写入 `control.json`），并内置跨平台零依赖 Skill（[`skills/mornstack`](./skills/mornstack)）与 CLI（`Mornstack ctl ...` / `mornstack-ctl`）。
+
+### 快速接入
+1. 保持 **Mornstack** 运行，打开 **设置 → AI Skill 联动**。
+2. 点击一键安装到 **Claude Code**、**Codex** 或 **Antigravity**。
+3. 使用 **Cursor、Windsurf、OpenCode、Cline、Trae** 等其他 AI 工具？点击 **「复制通用安装提示词」** 直接发给你的 AI，Mornstack 会先自动导出本地 Skill 文件，再由你的 AI 自行完成安装与连通测试。
+
+### 外部 AI 可以直接做什么
+- **读取待办堆栈**：按当前工作目录自动匹配项目，查看今日/明日/全部日期的固定 `#n` 待办、前置依赖与跨天关联
+- **读取完整上下文（规划 + 原文 + 截图）**：运行 `show <n>` 获取完整执行 Prompt、代码定位证据（`文件:行号`）、**全部原始素材原文**及**本地截图文件路径**，方便多模态 AI 直接看图核对细节
+- **一句话标记完成**：对外部 AI 说「完成 `#3`」，桌面端卡片实时同步完成状态与完成说明，且不改变其他任务的 `#n` 编号
+- **项目 PR 模式（`PR 模式`）**：在新建项目或项目档案弹窗中开启。开启后，外部 AI 标记 `#n` 完成时后端会强制校验（`pr_required`），必须同时登记 **PR 编号/链接**（如 `#128` 或完整 PR URL）与 **完成情况说明**，并在任务卡片上展示可点击的 PR 徽章与说明。
+
+---
+
 ## 安全与只读隔离机制
 
 Mornstack 将仓库源码、聊天记录和截图一律视为不可信数据，在两种后端模式下均严格执行只读隔离：
@@ -106,6 +123,7 @@ Mornstack 将仓库源码、聊天记录和截图一律视为不可信数据，�
 | :--- | :--- |
 | **API 直连内置只读工具** | 在选定目录内编制索引并提供只读的 `list_files`、`search_files`、`read_file` 工具：不执行任何命令、不写入文件、不跟随符号链接/目录联接，自动排除隐藏目录与密钥文件；自动归类不开放项目文件工具。 |
 | **Codex CLI 沙箱探针** | 在 Codex CLI 读取项目任何文件前，先用本地合成样例校验只读范围、写操作拒绝、`.env*`/`.git`/`.codex`/`.ssh`/`.aws`/`*.pem`/`*.key` 拦截、软链/目录联接逃逸拦截与子进程断网。 |
+| **本地控制桥接隔离** | 仅绑定 `127.0.0.1` 环回地址，每次启动生成随机 Bearer Token 并以 `0600` 权限写入 `<dataDir>/control.json`，应用退出时自动清理。 |
 | **独立配置与系统凭据库** | Codex 以 `--ignore-user-config`、`--ephemeral` 与独立 `CODEX_HOME` 运行并关闭 `web_search`/MCP/hooks/plugins；API Key 加密保存在 **macOS 钥匙串** 或 **Windows 凭据管理器** 中。 |
 | **不落盘原始命令输出** | 进度流仅解析脱敏后的阶段、命令/工具摘要、读取文件数与 Token 用量，绝不解码或持久化原始命令输出。 |
 
@@ -130,23 +148,23 @@ Mornstack 将仓库源码、聊天记录和截图一律视为不可信数据，�
    ```bash
    xattr -cr /Applications/Mornstack.app
    ```
-4. 打开 **Mornstack**，在「设置」中配置 **API 直连** 或 **Codex**，添加本地代码仓库即可开始收集与规划。
+4. 打开 **Mornstack**，在「设置」中配置 **API 直连** 或 **Codex**，按需一键安装 **AI Skill**，添加本地代码仓库即可开始收集与规划。
 
 > **系统要求：** macOS 12.0 及以上版本。
 
 ### Windows x64
 
-- 前往 [**GitHub Releases**](https://github.com/7innng/mornstack/releases) 下载免安装版可执行文件，或从源码执行 `wails build -platform windows/amd64` 构建（产物位于 `build/bin/Mornstack.exe`）。
+- 前往 [**GitHub Releases**](https://github.com/7innng/mornstack/releases) 下载免安装版可执行文件（`Mornstack-v*-windows-x64.exe`），或从源码执行 `wails build -platform windows/amd64` 构建（产物位于 `build/bin/Mornstack.exe`）。
 - 推荐在设置中选择 **API 直连** 开箱即用（无需安装 Codex CLI 或 MXC）；如需搭配 Codex CLI 进行项目分析，需 Windows 11 且支持 [MXC 沙箱](https://learn.chatgpt.com/docs/windows/windows-sandbox#mxc-compatibility)。
 
 ---
 
 ## 快速上手与快捷键
 
-1. **添加项目**：在顶部项目切换器添加本地仓库，应用会自动建立只读项目画像（技术栈、页面/模块与界面关键词）。
+1. **添加项目**：在顶部项目切换器添加本地仓库（可按需开启 **PR 模式**），应用会自动建立只读项目画像（技术栈、页面/模块与界面关键词）。
 2. **随时丢入素材**：白天遇到问题直接截屏或复制聊天丢进「今日 / 明日」，或交由「自动归类」识别所属项目。
-3. **自动规划与细调**：后台自动生成计划或手动触发；有缺信息时直接回复澄清卡片，或在输入框用 `@#1` 针对具体未完成任务问答、定向重生成。
-4. **次日逐条执行**：逐条复制已附带上下文和代码定位的 Prompt 交给你的 Coding Agent，完成后勾选归档。
+3. **自动规划与细调**：后台自动生成计划或手动触发；查看跨天关联提示、回复阻塞澄清卡片，或在输入框用 `@#n` 针对固定编号的未完成任务问答、定向调整（自动排查同域受影响任务与过时依赖）。
+4. **次日逐条执行**：既可手动复制 Prompt 逐条执行，也可直接通过 **Mornstack Skill** 让外部 AI 读取 `#n` 原文/截图并在完成后登记 PR 与说明。
 
 ### 常用快捷键
 
@@ -156,7 +174,7 @@ Mornstack 将仓库源码、聊天记录和截图一律视为不可信数据，�
 | `⌘1` / `⌘2` *（快捷收集）* | 快速切换收集日期为**今日**或**明日** |
 | `⌘V` | 在主窗口任意位置直接粘贴剪贴板截图 |
 | `⌘↩` | 提交收集内容，或在 `@#n` 模式下发起只读任务问答 |
-| `@#n` | 在输入框引用指定编号的未完成任务，进行源码问答或定向调整 |
+| `@#n` | 在输入框引用固定编号的未完成任务，进行源码问答或定向调整 |
 
 ---
 
@@ -183,6 +201,9 @@ wails build
 
 # 构建 Windows x64 免安装版 -> build/bin/Mornstack.exe
 wails build -platform windows/amd64
+
+# 可选：单独编译本地控制命令行工具
+go build ./cmd/mornstack-ctl
 ```
 
 ### 运行测试
@@ -205,6 +226,7 @@ cd frontend && npm test
 | **前端界面** | React 19、TypeScript、Tailwind CSS v4、Radix UI、Lucide Icons |
 | **本地存储** | 嵌入式 SQLite（`modernc.org/sqlite`，WAL 模式）+ 本地图片归档 |
 | **凭据保护** | macOS Keychain（`go-keychain`）与 Windows 凭据管理器（`advapi32.dll`） |
+| **AI 联动桥接** | 本地认证 `127.0.0.1` HTTP JSON 服务（`control.json`）、内置通用 Skill（`skills/mornstack`）与 Go CLI（`mornstack-ctl`） |
 | **规划引擎** | 直连 Responses API（内置只读项目工具）与本地 `codex exec` 沙箱（JSON Schema 结构化输出、原生多图输入、脱敏进度流） |
 
 **本地数据目录：**

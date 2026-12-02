@@ -8,7 +8,7 @@
   </p>
 
   <p>
-    An asynchronous AI Pre-Planner desktop app with verified read-only codebase inspection via Direct Responses API or local Codex CLI.
+    An asynchronous AI Pre-Planner desktop app with verified read-only codebase inspection, stable project-scoped <code>#n</code> task numbering, and a built-in AI Skill bridge with optional PR Mode.
   </p>
 
   <p>
@@ -37,14 +37,14 @@ In daily software development, requirements rarely arrive as neat specifications
 
 The real bottleneck isn't getting a coding agent to write code; it's **context-switching**, mapping messy feedback onto the real codebase, deciding what belongs together or apart, and writing crisp prompts.
 
-**Mornstack** sits quietly in your menu bar as an asynchronous **AI Pre-Planner**: throw in raw chats and screenshots whenever they happen, let Mornstack inspect your repository strictly **read-only** (via **Direct API** with built-in read-only file tools, or a local **Codex CLI** sandbox), and start your morning with a structured, dependency-ordered stack of copy-and-go execution prompts.
+**Mornstack** sits quietly in your menu bar as an asynchronous **AI Pre-Planner**: throw in raw chats and screenshots whenever they happen, let Mornstack inspect your repository strictly **read-only** (via **Direct API** with built-in read-only file tools, or a local **Codex CLI** sandbox), and start your morning with a structured, dependency-ordered stack of permanent `#n` tasks — ready to copy or drive directly from Claude Code, Codex, Antigravity, Cursor, and other AI agents via the built-in Skill.
 
 ```mermaid
 flowchart LR
     A["Chats & Screenshots<br/>⌘⇧M Quick Capture / ⌘V Paste"] --> B["Inbox & Auto-Route<br/>Self-Learning Project Profile"]
     B --> C["Read-Only Inspection<br/>Direct API Tools or Codex Sandbox"]
-    C --> D["Smart Triage<br/>Merge · Split · Order · Clarify"]
-    D --> E["Morning Execution Stack<br/>Copy Prompts · @#n Q&A · Track"]
+    C --> D["Smart Triage<br/>Merge · Split · Siblings · Cross-Day"]
+    D --> E["Morning Execution Stack<br/>Fixed #n · AI Skill · PR Mode"]
 ```
 
 ---
@@ -68,23 +68,23 @@ flowchart LR
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <h3>Smart Codebase-Aware Triage</h3>
+      <h3>Permanent <code>#n</code> Numbering &amp; Cross-Day Context</h3>
       <p>
-        Before planning, Mornstack inspects actual frontend &amp; backend source files read-only to <strong>merge</strong> overlapping requests, <strong>split</strong> unrelated changes, <strong>order</strong> tasks by dependency, and <strong>flag blocking questions</strong> instead of guessing.
+        Task numbers are separated from card display order: each project assigns permanent monotonic <code>#n</code> IDs that never shift on completion, deferral, reordering, or 1-to-1 regeneration. Unfinished tasks from other dates appear as read-only clickable hints (e.g. <em>Related to Yesterday #12</em>) without auto-moving dates.
       </p>
     </td>
     <td width="50%" valign="top">
-      <h3>Incremental Replanning &amp; <code>@#n</code> Q&amp;A</h3>
+      <h3>Smarter Triage, Implicit Siblings &amp; Dependency Release</h3>
       <p>
-        New screenshots or answered questions incrementally refine remaining plans while preserving finished work. Reference any unfinished task with <code>@#n</code> to ask codebase-verified questions or selectively adjust that task and its unfinished dependencies.
+        Targeted <code>@#n</code> adjustments automatically inspect unfinished sibling tasks touching the same file, API, or business rule without forcing unnecessary serialization, and can explicitly release obsolete dependencies when plans evolve — while preserving finished work and flagging blocking questions instead of guessing.
       </p>
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <h3>Live Progress &amp; Clean Execution Stack</h3>
+      <h3>External AI Skill Control &amp; PR Mode</h3>
       <p>
-        Watch real-time four-stage progress (<em>Prepare · Explore · Generate · Validate</em>) with sanitized file counters and step summaries. Every task card includes full screenshot/message traceability, verified <code>file:line</code> evidence, one-click prompt copy, and persistent completion ordering.
+        Connect <strong>Claude Code</strong>, <strong>Codex</strong>, <strong>Antigravity</strong>, <strong>Cursor</strong>, or any coding agent via an authenticated localhost bridge and zero-dependency Skill. Agents can read full prompts, original notes &amp; screenshot paths, and mark <code>#n</code> done live. Enable per-project <strong>PR Mode</strong> to enforce registering a PR number/link and completion summary on every completed task.
       </p>
     </td>
     <td width="50%" valign="top">
@@ -98,6 +98,23 @@ flowchart LR
 
 ---
 
+## AI Skill Integration & PR Mode
+
+Mornstack ships with a built-in authenticated loopback control bridge (`127.0.0.1`, Bearer token stored in `0600` `control.json`) and a cross-platform, zero-dependency Skill ([`skills/mornstack`](./skills/mornstack)) plus CLI (`Mornstack ctl ...` / `mornstack-ctl`).
+
+### Setup in 10 Seconds
+1. Keep **Mornstack** running and open **Settings → AI Skill Integration (`AI Skill 联动`)**.
+2. Click one-click install for **Claude Code**, **Codex**, or **Antigravity**.
+3. Using **Cursor, Windsurf, OpenCode, Cline, Trae**, or another AI tool? Click **Copy Universal Install Prompt (`复制通用安装提示词`)** and paste it directly into your AI — Mornstack exports the bundled Skill to a local folder and your AI installs & verifies it automatically.
+
+### What External AIs Can Do
+- **Inspect your stack**: `list --date today --status open` / `list --date all` (auto-matches the current repo by working directory)
+- **Read full task context**: `show <n>` returns the execution prompt, verified `file:line` evidence, dependencies, cross-day hints, **original captured notes (`原文`)**, and **local screenshot file paths** so multimodal agents can inspect screenshots directly
+- **Complete tasks live**: tell your AI *"done #3"* (`done 3 --note "..."`) — Mornstack updates the desktop card in real time without shifting any `#n` numbers
+- **Enforce Project PR Mode**: toggle **PR Mode (`PR 模式`)** in Project Settings / Profile. When enabled, external AI completions are strictly validated by the backend (`pr_required`) and must include both a **PR number or URL** (`--pr "#128"` / URL) and a **completion summary** (`--note`), displayed as a clickable PR badge & note directly on the task card.
+
+---
+
 ## Security & Read-Only Isolation
 
 Mornstack treats repository content, chat text, and screenshots strictly as untrusted data across both execution backends:
@@ -106,6 +123,7 @@ Mornstack treats repository content, chat text, and screenshots strictly as untr
 | :--- | :--- |
 | **Direct API Read-Only Tools** | Built-in `list_files`, `search_files`, and `read_file` tools operate strictly inside the selected project directory — no shell execution, no writes, no symlink/junction following, and no hidden directories or secret files. Auto-routing disables project file tools completely. |
 | **Codex CLI Sandbox Probe** | Before Codex CLI reads a single file of your repo, Mornstack runs a synthetic capability probe verifying read-only scope, blocked writes, blocked `.env*` / `.git` / `.codex` / `.ssh` / `.aws` / `*.pem` / `*.key`, blocked symlink/junction escapes, and disabled subprocess networking. |
+| **Local Control Bridge** | Listens exclusively on `127.0.0.1` with a per-launch random Bearer token written with `0600` permissions in `<dataDir>/control.json` and cleaned up on exit. |
 | **Isolated Config & Auth** | Codex runs with `--ignore-user-config`, `--ephemeral`, and a dedicated `CODEX_HOME`, with `web_search` / MCP / hooks / plugins disabled. API keys are stored natively in **macOS Keychain** or **Windows Credential Manager**. |
 | **Zero Raw Output Leakage** | Only sanitized progress metadata (stage, command/tool summary, file count, token usage) is streamed to the UI — raw command output is never decoded or persisted. |
 
@@ -130,23 +148,23 @@ Configure your preferred connection under **Settings → Connection**:
    ```bash
    xattr -cr /Applications/Mornstack.app
    ```
-4. Launch **Mornstack**, open **Settings** to set up **Direct API** or **Codex**, add a local repository, and start capturing.
+4. Launch **Mornstack**, open **Settings** to set up **Direct API** or **Codex**, optionally install the **AI Skill**, add a local repository, and start capturing.
 
 > **Minimum Requirement:** macOS 12.0 (Monterey) or later.
 
 ### Windows x64
 
-- Download the portable executable from [**GitHub Releases**](https://github.com/7innng/mornstack/releases), or build from source with `wails build -platform windows/amd64` (output at `build/bin/Mornstack.exe`).
+- Download the portable executable (`Mornstack-v*-windows-x64.exe`) from [**GitHub Releases**](https://github.com/7innng/mornstack/releases), or build from source with `wails build -platform windows/amd64` (output at `build/bin/Mornstack.exe`).
 - Choose **Direct API** in Settings to run immediately without installing Codex CLI or enabling MXC Sandbox, or use Codex CLI on Windows 11 with [MXC Sandbox](https://learn.chatgpt.com/docs/windows/windows-sandbox#mxc-compatibility).
 
 ---
 
 ## Quick Start & Shortcuts
 
-1. **Add Projects**: Click the project switcher to link one or more local repositories. Mornstack automatically generates a read-only Project Profile (tech stack, pages/modules, UI keywords).
+1. **Add Projects**: Click the project switcher to link one or more local repositories (and optionally toggle **PR Mode**). Mornstack automatically generates a read-only Project Profile (tech stack, pages/modules, UI keywords).
 2. **Capture All Day**: Drop screenshots, bug reports, or chat snippets into **Today** or **Tomorrow** — or let **Auto-Route** file them to the right project.
-3. **Plan & Refine**: Let background planning run automatically or trigger it manually. Answer any blocking questions, or type `@#1` in the composer to ask about or adjust a specific unfinished task.
-4. **Execute in the Morning**: Copy each ready-to-use prompt into your coding agent of choice and check tasks off as you go.
+3. **Plan & Refine**: Let background planning run automatically or trigger it manually. Answer any blocking questions, follow cross-day hints, or type `@#n` in the composer to ask about or adjust a specific unfinished task (automatically checking related siblings and stale dependencies).
+4. **Execute in the Morning**: Copy any prompt manually or let your external AI agent read `#n`, inspect original screenshots, and mark `#n` done via the Mornstack Skill.
 
 ### Keyboard Shortcuts
 
@@ -156,7 +174,7 @@ Configure your preferred connection under **Settings → Connection**:
 | `⌘1` / `⌘2` *(Quick Capture)* | Switch target date between **Today** and **Tomorrow** |
 | `⌘V` | Paste clipboard screenshots anywhere in the main window |
 | `⌘↩` | Submit capture, or run read-only `@#n` task Q&A |
-| `@#n` | Mention an unfinished task in the composer to ask questions or regenerate |
+| `@#n` | Mention a fixed-number unfinished task in the composer to ask questions or regenerate |
 
 ---
 
@@ -183,6 +201,9 @@ wails build
 
 # Build Windows x64 portable executable -> build/bin/Mornstack.exe
 wails build -platform windows/amd64
+
+# Optional: build standalone CLI controller
+go build ./cmd/mornstack-ctl
 ```
 
 ### Run Tests
@@ -205,6 +226,7 @@ cd frontend && npm test
 | **Frontend** | React 19, TypeScript, Tailwind CSS v4, Radix UI, Lucide Icons |
 | **Local Storage** | Embedded SQLite (`modernc.org/sqlite`, WAL mode) + local image archive |
 | **Credentials** | macOS Keychain (`go-keychain`) & Windows Credential Manager (`advapi32.dll`) |
+| **AI Control Bridge** | Authenticated `127.0.0.1` HTTP JSON server (`control.json`), embedded Agent Skill (`skills/mornstack`), & Go CLI (`mornstack-ctl`) |
 | **Planning Engine** | Direct Responses API with built-in read-only project tools & local `codex exec` sandbox with JSON Schema structured output and multi-image input |
 
 **Local Data Locations:**

@@ -17,6 +17,7 @@ export type ErrorCode =
   | 'canceled'
   | 'superseded'
   | 'interrupted'
+  | 'pr_required'
   | 'internal'
   | string;
 
@@ -34,6 +35,7 @@ export interface Project {
   id: string;
   name: string;
   path: string;
+  prMode?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -41,6 +43,7 @@ export interface Project {
 export interface ProjectInput {
   name: string;
   path: string;
+  prMode?: boolean;
 }
 
 export type ProfileStatus = 'pending' | 'profiling' | 'ready' | 'failed';
@@ -292,8 +295,17 @@ export interface Evidence {
   note: string;
 }
 
+export interface RelatedTaskRef {
+  taskId: string;
+  number?: number;
+  targetDate?: string;
+  title?: string;
+  reason: string;
+}
+
 export interface PlanTask {
   id: string;
+  number?: number;
   title: string;
   prompt: string;
   sourceIds: string[];
@@ -301,9 +313,15 @@ export interface PlanTask {
   dependencyIds: string[];
   evidence: Evidence[];
   discussions?: TaskQA[];
+  relatedTasks?: RelatedTaskRef[];
   blocked: boolean;
   done: boolean;
   doneOrder?: number;
+  prNumber?: string;
+  prUrl?: string;
+  completionNote?: string;
+  completedBy?: string;
+  completedAt?: string;
   carriedFrom?: string;
 }
 
@@ -402,4 +420,15 @@ export interface CleanupResult {
   deletedPlans: number;
   deletedRuns: number;
   reclaimedBytes: number;
+}
+
+export interface ControlStatus {
+  running: boolean;
+  url?: string;
+  controlFile?: string;
+}
+
+export interface SkillInstallResult {
+  target: string;
+  path: string;
 }

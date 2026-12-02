@@ -2,7 +2,10 @@ package store
 
 import (
 	"database/sql"
+	"encoding/json"
 	"fmt"
+
+	"github.com/7innng/mornstack/internal/model"
 )
 
 func migrate(tx *sql.Tx) error {
@@ -11,7 +14,7 @@ func migrate(tx *sql.Tx) error {
 		return err
 	}
 	switch version {
-	case 4:
+	case 5:
 		return nil
 	case 0:
 		if _, err := tx.Exec(schema); err != nil {
@@ -27,11 +30,102 @@ func migrate(tx *sql.Tx) error {
 		}
 		fallthrough
 	case 3:
-		_, err := tx.Exec(todayTimerMigration)
-		return err
+		if _, err := tx.Exec(todayTimerMigration); err != nil {
+			return err
+		}
+		fallthrough
+	case 4:
+		return migrateToV5(tx)
 	default:
 		return fmt.Errorf("unsupported Mornstack database schema version: %d", version)
 	}
+}
+
+func migrateToV5(tx *sql.Tx) error {
+	if _, err := tx.Exec(`ALTER TABLE projects ADD COLUMN next_task_number INTEGER NOT NULL DEFAULT 1;`); err != nil {
+		return err
+	}
+	projRows, err := tx.Query(`SELECT id FROM projects ORDER BY id`)
+	if err != nil {
+		return err
+	}
+	var projectIDs []string
+	for projRows.Next() {
+		var pid string
+		if err := projRows.Scan(&pid); err != nil {
+			projRows.Close()
+			return err
+		}
+		projectIDs = append(projectIDs, pid)
+	}
+	if err := projRows.Err(); err != nil {
+		projRows.Close()
+		return err
+	}
+	projRows.Close()
+
+	for _, pid := range projectIDs {
+		type planRow struct {
+			date  string
+			batch model.Batch
+		}
+		rows, err := tx.Query(`SELECT target_date, payload FROM plans WHERE project_id=? ORDER BY target_date ASC`, pid)
+		if err != nil {
+			return err
+		}
+		var plans []planRow
+		maxNum := 0
+		for rows.Next() {
+			var date string
+			var payload []byte
+			if err := rows.Scan(&date, &payload); err != nil {
+				rows.Close()
+				return err
+			}
+			var batch model.Batch
+			if err := json.Unmarshal(payload, &batch); err != nil {
+				rows.Close()
+				return err
+			}
+			for _, t := range batch.Plan.Tasks {
+				if t.Number > maxNum {
+					maxNum = t.Number
+				}
+			}
+			plans = append(plans, planRow{date: date, batch: batch})
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		rows.Close()
+
+		nextNum := maxNum + 1
+		for i := range plans {
+			dirty := false
+			for j := range plans[i].batch.Plan.Tasks {
+				if plans[i].batch.Plan.Tasks[j].Number <= 0 {
+					plans[i].batch.Plan.Tasks[j].Number = nextNum
+					nextNum++
+					dirty = true
+				}
+			}
+			if dirty {
+				data, err := json.Marshal(plans[i].batch)
+				if err != nil {
+					return err
+				}
+				if _, err := tx.Exec(`UPDATE plans SET payload=? WHERE project_id=? AND target_date=?`, data, pid, plans[i].date); err != nil {
+					return err
+				}
+			}
+		}
+		if _, err := tx.Exec(`UPDATE projects SET next_task_number=? WHERE id=?`, nextNum, pid); err != nil {
+			return err
+		}
+	}
+	_, err = tx.Exec(`PRAGMA user_version=5;`)
+	return err
 }
 
 const inboxMigration = `

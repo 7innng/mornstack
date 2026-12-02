@@ -452,8 +452,8 @@ function scheduleRoute(t: TodoItem, delay = 1400) {
 const App = {
   GetDateContext: () => later({ today, tomorrow }),
   ListProjects: () => later(projects),
-  CreateProject: (input: { name: string; path: string }) => {
-    const p: Project = { id: uid('p'), name: input.name, path: input.path, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
+  CreateProject: (input: { name: string; path: string; prMode?: boolean }) => {
+    const p: Project = { id: uid('p'), name: input.name, path: input.path, prMode: Boolean(input.prMode), createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
     projects.push(p);
     profiles[p.id] = profile('profiling', '', []);
     window.setTimeout(() => {
@@ -462,10 +462,18 @@ const App = {
     }, 3000);
     return later(p, 300);
   },
-  UpdateProject: (id: string, input: { name: string; path: string }) => {
+  UpdateProject: (id: string, input: { name: string; path: string; prMode?: boolean }) => {
     const p = projects.find((x) => x.id === id);
     if (!p) return fail('not_found', '项目不存在');
     Object.assign(p, input, { updatedAt: new Date().toISOString() });
+    return later(p);
+  },
+  SetProjectPRMode: (id: string, enabled: boolean) => {
+    const p = projects.find((x) => x.id === id);
+    if (!p) return fail('not_found', '项目不存在');
+    p.prMode = enabled;
+    p.updatedAt = new Date().toISOString();
+    emit('project:updated', p);
     return later(p);
   },
   DeleteProject: (id: string) => {
@@ -662,6 +670,26 @@ const App = {
   PickProjectDirectory: () => later('/Users/me/Code/new-project'),
   PickCodexExecutable: () => later('/usr/local/bin/codex'),
   PickImageFiles: () => later([] as string[]),
+  UpdateTaskCompletionMeta: (taskId: string, prNumber: string, prUrl: string, note: string) => {
+    for (const b of batches) {
+      const t = b.plan.tasks.find((x) => x.id === taskId);
+      if (t) {
+        t.prNumber = prNumber;
+        t.prUrl = prUrl;
+        t.completionNote = note;
+        emit('plan:updated', b);
+        return later(b, 80);
+      }
+    }
+    return fail('not_found', '任务不存在');
+  },
+  GetControlStatus: () => later({ running: true, url: 'http://127.0.0.1:0', controlFile: '~/.mornstack/control.json' }),
+  InstallAISkill: (target: string) => later({ target, path: `~/.${target}/skills/mornstack` }, 120),
+  GetAISkillInstallPrompt: () =>
+    later(
+      '请帮我安装并配置本地的 Mornstack AI Skill（源目录：~/.mornstack/skills/mornstack），完成后运行 python3 "~/.mornstack/skills/mornstack/scripts/mornstack.py" projects 测试连通性。',
+      60,
+    ),
   OpenExternalURL: (url: string) => {
     window.open(url, '_blank');
     return later(undefined);

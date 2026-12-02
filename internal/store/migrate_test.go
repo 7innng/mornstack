@@ -22,7 +22,7 @@ func TestMigrateV01WithoutLosingData(t *testing.T) {
 		`INSERT INTO buckets VALUES('p','2026-11-30',17)`,
 		`INSERT INTO todos VALUES('t','p','2026-11-30',30,'{"id":"t","projectId":"p","targetDate":"2026-11-30","text":"旧内容","images":[{"id":"image-reference","mimeType":"image/png","sizeBytes":8}]}')`,
 		`INSERT INTO plan_runs VALUES('run','p','2026-11-30',16,'succeeded',29,'{"id":"run","projectId":"p","targetDate":"2026-11-30","inputRevision":16,"state":"succeeded"}')`,
-		`INSERT INTO plans VALUES('p','2026-11-30','{"runId":"run","projectId":"p","targetDate":"2026-11-30","inputRevision":16,"plan":{"projectSummary":"旧计划"}}')`,
+		`INSERT INTO plans VALUES('p','2026-11-30','{"runId":"run","projectId":"p","targetDate":"2026-11-30","inputRevision":16,"plan":{"projectSummary":"旧计划","tasks":[{"id":"run:a","title":"旧任务 A","prompt":"执行 A","sourceIds":["t"],"imageIds":[],"dependencyIds":[],"evidence":[]},{"id":"run:b","title":"旧任务 B","prompt":"执行 B","sourceIds":["t"],"imageIds":[],"dependencyIds":[],"evidence":[]}]}}')`,
 		`INSERT INTO settings VALUES(1,'{"settings":{"connectionMode":"magpie","model":"gpt-fixture","consentGranted":true,"nightlyEnabled":false,"nightlyTime":"22:00"}}')`,
 	} {
 		if _, err := legacy.Exec(statement); err != nil {
@@ -46,6 +46,9 @@ func TestMigrateV01WithoutLosingData(t *testing.T) {
 	if err != nil || len(batch) != 1 || batch[0].Plan.ProjectSummary != "旧计划" || batch[0].InputRevision != 16 || batch[0].CurrentInputRevision != 17 {
 		t.Fatalf("legacy plan changed: %+v %v", batch, err)
 	}
+	if len(batch[0].Plan.Tasks) != 2 || batch[0].Plan.Tasks[0].Number != 1 || batch[0].Plan.Tasks[1].Number != 2 {
+		t.Fatalf("legacy tasks did not get stable backfilled numbers: %+v", batch[0].Plan.Tasks)
+	}
 	p, err := db.GetProjectProfile(ctx, "p")
 	if err != nil || p.Status != model.ProfilePending {
 		t.Fatalf("legacy project did not enter profile queue: %+v %v", p, err)
@@ -64,7 +67,7 @@ func TestMigrateV01WithoutLosingData(t *testing.T) {
 	if err != nil || len(all) != 2 || all[1].ProjectID != "" {
 		t.Fatalf("nullable inbox migration broken: %+v %v", all, err)
 	}
-	for pragma, want := range map[string]int{"cache_size": -2000, "temp_store": 1, "mmap_size": 0, "foreign_keys": 1, "user_version": 4} {
+	for pragma, want := range map[string]int{"cache_size": -2000, "temp_store": 1, "mmap_size": 0, "foreign_keys": 1, "user_version": 5} {
 		var got int
 		err := db.db.QueryRow("PRAGMA " + pragma).Scan(&got)
 		if err != nil || got != want {

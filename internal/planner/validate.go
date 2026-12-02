@@ -24,6 +24,12 @@ func Validate(plan model.Plan, todos []model.TodoItem) (model.Plan, error) {
 // ValidateWithContext validates a generated plan against input todos and any
 // carried-over tasks that may be referenced, updated, or replaced.
 func ValidateWithContext(plan model.Plan, todos []model.TodoItem, carried []model.Task) (model.Plan, error) {
+	return ValidateWithRequest(plan, todos, carried, nil)
+}
+
+// ValidateWithRequest validates a generated plan against input todos,
+// carried-over tasks on the same date, and read-only cross-day unfinished tasks.
+func ValidateWithRequest(plan model.Plan, todos []model.TodoItem, carried []model.Task, otherDateTasks []model.CrossDayTask) (model.Plan, error) {
 	if strings.TrimSpace(plan.ProjectSummary) == "" || plan.Tasks == nil || plan.Questions == nil || plan.Dispositions == nil {
 		return model.Plan{}, invalid("The project summary or a result collection is missing.")
 	}
@@ -105,8 +111,16 @@ func ValidateWithContext(plan model.Plan, todos []model.TodoItem, carried []mode
 		}
 	}
 
+	otherDateByID := make(map[string]model.CrossDayTask, len(otherDateTasks))
+	for _, od := range otherDateTasks {
+		if od.TaskID != "" {
+			otherDateByID[od.TaskID] = od
+		}
+	}
+
 	seenUpdates := make(map[string]bool, len(plan.CarriedTaskUpdates))
 	updateAddDeps := make(map[string][]string, len(plan.CarriedTaskUpdates))
+	updateRemoveDeps := make(map[string]map[string]bool, len(plan.CarriedTaskUpdates))
 	for _, u := range plan.CarriedTaskUpdates {
 		if _, ok := keptCarried[u.ID]; !ok || seenUpdates[u.ID] {
 			return model.Plan{}, invalid("A carried task update targets an unknown, completed, replaced, or duplicate task.")
@@ -124,7 +138,51 @@ func ValidateWithContext(plan model.Plan, todos []model.TodoItem, carried []mode
 		}); err != nil {
 			return model.Plan{}, invalid("A carried task update refers to an unknown dependency.")
 		}
+		if len(u.RemoveDependencyIDs) > 0 {
+			if err := checkRefs(u.RemoveDependencyIDs, func(id string) bool {
+				return id != "" && id != u.ID
+			}); err != nil {
+				return model.Plan{}, invalid("A carried task update contains an invalid dependency removal.")
+			}
+			rm := make(map[string]bool, len(u.RemoveDependencyIDs))
+			for _, dep := range u.RemoveDependencyIDs {
+				rm[dep] = true
+			}
+			updateRemoveDeps[u.ID] = rm
+		}
 		updateAddDeps[u.ID] = u.AddDependencyIDs
+	}
+
+	for i := range plan.Tasks {
+		if len(plan.Tasks[i].RelatedTasks) == 0 {
+			plan.Tasks[i].RelatedTasks = nil
+			continue
+		}
+		cleaned := make([]model.RelatedTaskRef, 0, min(len(plan.Tasks[i].RelatedTasks), 4))
+		seenRef := make(map[string]bool, len(plan.Tasks[i].RelatedTasks))
+		for _, ref := range plan.Tasks[i].RelatedTasks {
+			tid := strings.TrimSpace(ref.TaskID)
+			reason := truncateUTF8(strings.TrimSpace(ref.Reason), 160)
+			if tid == "" || reason == "" || seenRef[tid] {
+				continue
+			}
+			od, ok := otherDateByID[tid]
+			if !ok {
+				continue
+			}
+			seenRef[tid] = true
+			cleaned = append(cleaned, model.RelatedTaskRef{
+				TaskID:     od.TaskID,
+				Number:     od.Number,
+				TargetDate: od.TargetDate,
+				Title:      od.Title,
+				Reason:     reason,
+			})
+			if len(cleaned) == 4 {
+				break
+			}
+		}
+		plan.Tasks[i].RelatedTasks = cleaned
 	}
 
 	blocked := make([]bool, len(plan.Tasks))
@@ -180,7 +238,7 @@ func ValidateWithContext(plan model.Plan, todos []model.TodoItem, carried []mode
 		return model.Plan{}, err
 	}
 
-	ordered, err := sortTasks(plan.Tasks, tasks, blocked, keptCarried, replacedCarried, updateAddDeps)
+	ordered, err := sortTasks(plan.Tasks, tasks, blocked, keptCarried, replacedCarried, updateAddDeps, updateRemoveDeps)
 	if err != nil {
 		return model.Plan{}, err
 	}
@@ -209,6 +267,9 @@ func ValidateRefreshScope(plan model.Plan, req Request) error {
 			allowed[id] = true
 		}
 		for _, id := range req.RelatedTaskIDs {
+			allowed[id] = true
+		}
+		for _, id := range req.ImplicitRelatedTaskIDs {
 			allowed[id] = true
 		}
 	}
@@ -372,6 +433,7 @@ func sortTasks(
 	keptCarried map[string]model.Task,
 	replacedCarried map[string]string,
 	updateAddDeps map[string][]string,
+	updateRemoveDeps map[string]map[string]bool,
 ) ([]model.Task, error) {
 	// Validate new task dependencies (may reference new tasks or kept carried tasks)
 	// and check acyclicity across the combined [newTasks + keptCarried] graph.
@@ -402,9 +464,16 @@ func sortTasks(
 	}
 	for id, ct := range keptCarried {
 		seen := make(map[string]bool)
+		rm := updateRemoveDeps[id]
 		deps := make([]string, 0, len(ct.DependencyIDs)+len(updateAddDeps[id]))
 		for _, dep := range ct.DependencyIDs {
+			if rm[dep] {
+				continue
+			}
 			if repl, ok := replacedCarried[dep]; ok {
+				if rm[repl] {
+					continue
+				}
 				dep = repl
 			}
 			if dep != id && !seen[dep] {

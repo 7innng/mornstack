@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ExternalLink, RefreshCw, Trash2 } from 'lucide-react';
+import { Check, Copy, ExternalLink, RefreshCw, Trash2 } from 'lucide-react';
 import { api } from '../lib/api';
+import { copyText } from '../lib/clipboard';
 import { parseBackendError } from '../lib/errors';
 import { clearThumbnailCache } from '../lib/images';
 import type {
   AuthStatus,
   ConnectionMode,
+  ControlStatus,
   GatewayInfo,
   LoginStatus,
   ModelOption,
@@ -129,6 +131,11 @@ export function SettingsModal({ open, settings, loginStatus, onClose, onSaved, o
   const [storageStats, setStorageStats] = useState<StorageStats | null>(null);
   const [cleaningHistory, setCleaningHistory] = useState(false);
   const [confirmCleanupOpen, setConfirmCleanupOpen] = useState(false);
+  const [controlStatus, setControlStatus] = useState<ControlStatus | null>(null);
+  const [installingSkill, setInstallingSkill] = useState<string | null>(null);
+  const [installedSkills, setInstalledSkills] = useState<Record<string, string>>({});
+  const [copyingSkillPrompt, setCopyingSkillPrompt] = useState(false);
+  const [copiedSkillPrompt, setCopiedSkillPrompt] = useState(false);
 
   const [runtime, setRuntime] = useState<RuntimeInfo | null>(null);
 
@@ -176,8 +183,43 @@ export function SettingsModal({ open, settings, loginStatus, onClose, onSaved, o
     setAutoPlanTodayEnabled(settings.autoPlanTodayEnabled ?? false);
     setError(null);
     setTestResult(null);
-
+    setCopiedSkillPrompt(false);
+    if (typeof api.getControlStatus === 'function') {
+      void api.getControlStatus().then(setControlStatus).catch(() => setControlStatus(null));
+    }
   }, [open, settings]);
+
+  const handleInstallSkill = async (target: 'claude' | 'codex' | 'antigravity', label: string) => {
+    if (installingSkill) return;
+    setInstallingSkill(target);
+    setError(null);
+    try {
+      const res = await api.installAISkill(target);
+      setInstalledSkills((prev) => ({ ...prev, [target]: res.path }));
+      onToast(`已为 ${label} 安装 Mornstack Skill`);
+    } catch (err) {
+      setError(parseBackendError(err).message);
+    } finally {
+      setInstallingSkill(null);
+    }
+  };
+
+  const handleCopySkillInstallPrompt = async () => {
+    if (copyingSkillPrompt) return;
+    setCopyingSkillPrompt(true);
+    setError(null);
+    try {
+      const prompt = await api.getAISkillInstallPrompt();
+      await copyText(prompt);
+      setCopiedSkillPrompt(true);
+      onToast('已复制通用安装提示词，直接发给 Cursor / Windsurf / Cline 等 AI 即可安装');
+      window.setTimeout(() => setCopiedSkillPrompt(false), 2500);
+    } catch (err) {
+      setError(parseBackendError(err).message);
+    } finally {
+      setCopyingSkillPrompt(false);
+    }
+  };
 
   const stopCheck = () => {
     const id = checkId.current;
@@ -737,6 +779,63 @@ export function SettingsModal({ open, settings, loginStatus, onClose, onSaved, o
               </Button>
             </Row>
           </Section>}
+
+          <Section title="AI Skill 联动">
+            <Row
+              label="本地控制服务"
+              hint={
+                controlStatus?.running
+                  ? '已就绪 · 外部 AI 可通过 Skill 读取待办与原文、标记 #n 完成（含 PR 模式校验）'
+                  : '仅在桌面端运行时提供本地环回控制接口'
+              }
+            >
+              <span className="inline-flex items-center gap-1.5 text-meta text-zinc-500">
+                <Dot tone={controlStatus?.running ? 'ok' : 'idle'} />
+                {controlStatus?.running ? '运行中' : '未启动'}
+              </span>
+            </Row>
+            <Row
+              label="一键安装 Skill"
+              hint={
+                Object.values(installedSkills).length > 0
+                  ? `最近安装：${Object.values(installedSkills)[Object.values(installedSkills).length - 1]}`
+                  : '安装后只需对外部 AI 说「看看待办」「做 #3」或「完成 #3」即可直接联动'
+              }
+            >
+              {(
+                [
+                  { id: 'claude', label: 'Claude Code' },
+                  { id: 'codex', label: 'Codex' },
+                  { id: 'antigravity', label: 'Antigravity' },
+                ] as const
+              ).map((item) => (
+                <Button
+                  key={item.id}
+                  size="sm"
+                  variant="secondary"
+                  disabled={Boolean(installingSkill)}
+                  onClick={() => void handleInstallSkill(item.id, item.label)}
+                >
+                  {installingSkill === item.id && <Spinner />}
+                  {installedSkills[item.id] ? `${item.label} ✓` : item.label}
+                </Button>
+              ))}
+            </Row>
+            <Row
+              label="其他 AI 工具"
+              hint="复制通用安装提示词发给 Cursor、Windsurf、OpenCode、Cline 等任意 AI，自动完成安装与连通测试"
+            >
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={copyingSkillPrompt}
+                onClick={() => void handleCopySkillInstallPrompt()}
+              >
+                {copyingSkillPrompt ? <Spinner /> : copiedSkillPrompt ? <Check /> : <Copy />}
+                {copiedSkillPrompt ? '已复制' : '复制通用安装提示词'}
+              </Button>
+            </Row>
+          </Section>
 
           <Section title="存储与缓存">
             <Row

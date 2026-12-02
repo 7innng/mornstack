@@ -1,5 +1,5 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { RotateCw, Sparkles } from 'lucide-react';
+import { GitPullRequest, RotateCw, Sparkles } from 'lucide-react';
 import type { ErrorAction } from '../lib/errors';
 import { deriveBatchView, isBatchStale } from '../lib/plan';
 import { cn } from '../lib/utils';
@@ -106,6 +106,7 @@ export interface SectionHandlers extends TaskHandlers {
 interface Props extends SectionHandlers {
   projectId: string;
   name: string;
+  prMode?: boolean;
   dates: DateContext;
   date: string;
   batch: Batch | null;
@@ -124,6 +125,7 @@ interface Props extends SectionHandlers {
 export const PlanSection = memo(function PlanSection({
   projectId,
   name,
+  prMode = false,
   dates,
   date,
   batch,
@@ -415,7 +417,6 @@ export const PlanSection = memo(function PlanSection({
       : null
     : view?.nextTaskId ?? null;
 
-  const isPinnedPhase = anim.pinnedIds !== null && anim.strikingIds.length > 0;
   const anyCompletionAnim = anim.strikingIds.length > 0 || anim.movingIds.length > 0;
 
   // Attach blocking questions directly to their specific task(s); only unattached questions stay in the bottom section.
@@ -441,6 +442,15 @@ export const PlanSection = memo(function PlanSection({
     <section id={`section-${projectId}`} className="group/section scroll-mt-8">
       <header className="flex min-h-8 items-center gap-2.5">
         <h2 className="min-w-0 truncate font-display text-project font-bold text-ink">{name}</h2>
+        {prMode && (
+          <span
+            title="已开启 PR 模式：外部 AI 标记完成时须登记 PR 编号并说明完成情况"
+            className="inline-flex shrink-0 items-center gap-1 rounded-full border border-emerald-200/80 bg-emerald-50 px-2.5 py-0.5 text-meta font-medium text-emerald-700"
+          >
+            <GitPullRequest className="size-3 text-emerald-600" />
+            PR 模式
+          </span>
+        )}
         {view && view.total > 0 && (
           <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-hairline bg-white px-2.5 py-0.5 text-meta font-medium tabular-nums text-zinc-600 shadow-card">
             <ProgressRing value={view.doneCount} total={view.total} size={13} />
@@ -535,7 +545,7 @@ export const PlanSection = memo(function PlanSection({
                 dates={dates}
                 date={date}
                 task={task}
-                number={isPinnedPhase ? i + 1 : view.numberById.get(task.id) ?? i + 1}
+                number={view.numberById.get(task.id) ?? i + 1}
                 isNext={task.id === effectiveNextTaskId}
                 isLast={i === displayTasks.length - 1}
                 view={view}

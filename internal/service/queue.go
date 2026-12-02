@@ -138,7 +138,7 @@ func (s *Service) GetQueueSnapshot() (model.QueueSnapshot, error) {
 	}
 
 	for _, d := range dispatches {
-		itemID := "today:" + d.ProjectID
+		itemID := string(model.QueueTodayDelay) + ":" + d.ProjectID
 		if itemID == activeID {
 			continue
 		}
@@ -222,7 +222,7 @@ func (s *Service) RunQueueItemNow(ctx context.Context, itemID string) (model.Que
 		s.emitQueue()
 		return s.GetQueueSnapshot()
 
-	case model.QueueTodayDelay:
+	case model.QueueTodayDelay, "today":
 		settings, err := s.GetSettings()
 		if err != nil {
 			return model.QueueSnapshot{}, err
@@ -319,7 +319,7 @@ func (s *Service) CancelQueueItem(itemID string) (model.QueueSnapshot, error) {
 		s.emitQueue()
 		return s.GetQueueSnapshot()
 
-	case model.QueueTodayDelay:
+	case model.QueueTodayDelay, "today":
 		_, _, err := s.store.TakeTodayDispatch(s.ctx, target)
 		if err != nil {
 			return model.QueueSnapshot{}, public(err)

@@ -25,7 +25,7 @@ func (s *Store) CreateProject(ctx context.Context, project model.Project) error 
 		return err
 	}
 	return s.transaction(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, "INSERT INTO projects VALUES (?, ?, ?)", project.ID, project.Name, data); err != nil {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO projects(id, name, payload, next_task_number) VALUES (?, ?, ?, 1)", project.ID, project.Name, data); err != nil {
 			return err
 		}
 		return saveProfile(ctx, tx, project.ID, model.EmptyProfile())
@@ -40,7 +40,7 @@ func (s *Store) UpdateProject(ctx context.Context, id string, input model.Projec
 			return err
 		}
 		project = current
-		project.Name, project.Path, project.UpdatedAt = input.Name, input.Path, now
+		project.Name, project.Path, project.PRMode, project.UpdatedAt = input.Name, input.Path, input.PRMode, now
 		data, err := json.Marshal(project)
 		if err != nil {
 			return err
@@ -62,6 +62,26 @@ func (s *Store) UpdateProject(ctx context.Context, id string, input model.Projec
 		if current.Path != project.Path || current.Name != project.Name {
 			_, err = tx.ExecContext(ctx, "UPDATE buckets SET revision=revision+1 WHERE project_id=?", id)
 		}
+		return err
+	})
+	return project, err
+}
+
+func (s *Store) SetProjectPRMode(ctx context.Context, id string, enabled bool, now time.Time) (model.Project, error) {
+	var project model.Project
+	err := s.transaction(ctx, func(tx *sql.Tx) error {
+		current, err := readOne[model.Project](tx.QueryRowContext(ctx, "SELECT payload FROM projects WHERE id=?", id))
+		if err != nil {
+			return err
+		}
+		project = current
+		project.PRMode = enabled
+		project.UpdatedAt = now
+		data, err := json.Marshal(project)
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, "UPDATE projects SET payload=? WHERE id=?", data, id)
 		return err
 	})
 	return project, err

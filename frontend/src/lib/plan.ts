@@ -49,8 +49,26 @@ export function deriveBatchView(batch: Batch): BatchView {
     .map((entry) => entry.task);
   const tasks = [...ready, ...blocked, ...done];
 
+  // Separate permanent task number from display/execution card order.
+  // Use the backend's monotonic project number when present; otherwise assign
+  // deterministic fallback numbers from the original plan array `all` (never
+  // from post-sort `tasks`) so completing or reordering cards never shifts #n.
   const numberById = new Map<string, number>();
-  tasks.forEach((t, i) => numberById.set(t.id, i + 1));
+  const usedNumbers = new Set<number>();
+  for (const t of all) {
+    if (typeof t.number === 'number' && t.number > 0) {
+      numberById.set(t.id, t.number);
+      usedNumbers.add(t.number);
+    }
+  }
+  let nextFallback = 1;
+  for (const t of all) {
+    if (numberById.has(t.id)) continue;
+    while (usedNumbers.has(nextFallback)) nextFallback++;
+    numberById.set(t.id, nextFallback);
+    usedNumbers.add(nextFallback);
+    nextFallback++;
+  }
 
   const splitSourceIds = new Set<string>();
   for (const d of batch.plan.dispositions ?? []) {

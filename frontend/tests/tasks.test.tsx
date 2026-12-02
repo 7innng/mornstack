@@ -186,6 +186,128 @@ test('deriveBatchView keeps legacy completed items first, appends newer completi
   ]);
 });
 
+test('stable task numbering never shifts when completing, uncompleting, or reordering cards', () => {
+  const a = mkTask('a', '任务 A', { number: 1 });
+  const b = mkTask('b', '任务 B', { number: 2 });
+  const c = mkTask('c', '任务 C', { number: 3 });
+
+  const v0 = deriveBatchView(mkBatch([a, b, c]));
+  expect(v0.tasks.map((t) => `#${v0.numberById.get(t.id)} ${t.id}`)).toEqual(['#1 a', '#2 b', '#3 c']);
+
+  // Complete A -> card moves to bottom, but numbers stay #2 b, #3 c, #1 a!
+  const v1 = deriveBatchView(mkBatch([{ ...a, done: true, doneOrder: 1 }, b, c], ['b', 'c']));
+  expect(v1.tasks.map((t) => `#${v1.numberById.get(t.id)} ${t.id}`)).toEqual(['#2 b', '#3 c', '#1 a']);
+
+  // Even without explicit backend `number`, fallback derives from original `plan.tasks` order, NOT post-sort order.
+  const noNumA = mkTask('fa', '无号 A');
+  const noNumB = mkTask('fb', '无号 B');
+  const noNumC = mkTask('fc', '无号 C');
+  const vf0 = deriveBatchView(mkBatch([noNumA, noNumB, noNumC]));
+  const vf1 = deriveBatchView(mkBatch([{ ...noNumA, done: true, doneOrder: 1 }, noNumB, noNumC], ['fb', 'fc']));
+  expect(vf0.numberById.get('fb')).toBe(2);
+  expect(vf1.numberById.get('fb')).toBe(2);
+  expect(vf1.numberById.get('fc')).toBe(3);
+  expect(vf1.numberById.get('fa')).toBe(1);
+});
+
+test('TaskItem displays cross-day related task chip, PR badge, and completion note', async () => {
+  const jumpRelated = vi.fn();
+  const doneTask = mkTask('t2', '导出改五阶段汇总', {
+    number: 7,
+    done: true,
+    doneOrder: 1,
+    prNumber: '#128',
+    prUrl: 'https://github.com/7innng/mornstack/pull/128',
+    completionNote: '已切换五阶段口径并补充回归测试',
+    completedBy: 'ai',
+    relatedTasks: [
+      { taskId: 'y1', number: 12, targetDate: '2026-11-30', title: '报价五阶段', reason: '共用五阶段口径' },
+    ],
+  });
+  const openTask = mkTask('t1', '报价五阶段', {
+    number: 5,
+    relatedTasks: [
+      { taskId: 'y1', number: 12, targetDate: '2026-11-30', title: '报价五阶段', reason: '共用五阶段口径' },
+    ],
+  });
+  const batch = mkBatch([openTask, doneTask], ['t1']);
+  const view = deriveBatchView(batch);
+
+  await act(async () =>
+    root.render(
+      <ul>
+        <TaskItem
+          task={openTask}
+          view={view}
+          date="2026-12-01"
+          dates={{ today: '2026-12-01', tomorrow: '2026-12-02' }}
+          projectId="p1"
+          number={5}
+          isNext
+          isLast={false}
+          questions={[]}
+          running={false}
+          todoById={new Map()}
+          imageById={new Map()}
+          moveTarget="tomorrow"
+          fresh={false}
+          index={0}
+          onClarifyQuestion={vi.fn()}
+          onRunPlan={vi.fn()}
+          onDelete={vi.fn()}
+          onDefer={vi.fn()}
+          onToggleDone={vi.fn()}
+          onJumpToTodo={vi.fn()}
+          onJumpToTask={vi.fn()}
+          onJumpToRelatedTask={jumpRelated}
+          onPreviewImage={vi.fn()}
+          onWarning={vi.fn()}
+          onTargetTask={vi.fn()}
+        />
+        <TaskItem
+          task={doneTask}
+          view={view}
+          date="2026-12-01"
+          dates={{ today: '2026-12-01', tomorrow: '2026-12-02' }}
+          projectId="p1"
+          number={7}
+          isNext={false}
+          isLast
+          questions={[]}
+          running={false}
+          todoById={new Map()}
+          imageById={new Map()}
+          moveTarget="tomorrow"
+          fresh={false}
+          index={1}
+          onClarifyQuestion={vi.fn()}
+          onRunPlan={vi.fn()}
+          onDelete={vi.fn()}
+          onDefer={vi.fn()}
+          onToggleDone={vi.fn()}
+          onJumpToTodo={vi.fn()}
+          onJumpToTask={vi.fn()}
+          onJumpToRelatedTask={jumpRelated}
+          onPreviewImage={vi.fn()}
+          onWarning={vi.fn()}
+          onTargetTask={vi.fn()}
+        />
+      </ul>,
+    ),
+  );
+
+  expect(host.textContent).toContain('与昨日 #12 相关');
+  expect(host.textContent).toContain('PR #128');
+  expect(host.textContent).toContain('已切换五阶段口径并补充回归测试');
+
+  const crossBtn = [...host.querySelectorAll('button')].find((b) => b.textContent?.includes('与昨日 #12 相关'))!;
+  expect(crossBtn).toBeTruthy();
+  await act(async () => crossBtn.click());
+  expect(jumpRelated).toHaveBeenCalledWith(
+    expect.objectContaining({ taskId: 'y1', number: 12, targetDate: '2026-11-30' }),
+  );
+});
+
 test('PlanSection plays in-place strikethrough then ease-out FLIP to the end, handles last-item strike-only, reduced motion, and saving guard', async () => {
   vi.useFakeTimers();
   let reducedMotion = false;

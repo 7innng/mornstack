@@ -7,6 +7,7 @@ import { Button } from './ui/button';
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogDescription } from './ui/dialog';
 import { Input, Label } from './ui/input';
 import { Spinner } from './ui/spinner';
+import { Switch } from './ui/switch';
 
 interface Props {
   open: boolean;
@@ -18,6 +19,7 @@ interface Props {
 export function ProjectModal({ open, editing, onClose, onSaved }: Props) {
   const [name, setName] = useState('');
   const [path, setPath] = useState('');
+  const [prMode, setPrMode] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -25,6 +27,7 @@ export function ProjectModal({ open, editing, onClose, onSaved }: Props) {
     if (!open) return;
     setName(editing?.name ?? '');
     setPath(editing?.path ?? '');
+    setPrMode(Boolean(editing?.prMode));
     setError(null);
   }, [open, editing]);
 
@@ -54,8 +57,8 @@ export function ProjectModal({ open, editing, onClose, onSaved }: Props) {
     setError(null);
     try {
       const saved = editing
-        ? await api.updateProject(editing.id, { name: name.trim(), path: path.trim() })
-        : await api.createProject({ name: name.trim(), path: path.trim() });
+        ? await api.updateProject(editing.id, { name: name.trim(), path: path.trim(), prMode })
+        : await api.createProject({ name: name.trim(), path: path.trim(), prMode });
       onSaved(saved);
       onClose();
     } catch (err) {
@@ -101,6 +104,16 @@ export function ProjectModal({ open, editing, onClose, onSaved }: Props) {
                 onChange={(e) => setName(e.target.value)}
                 placeholder="项目名称"
               />
+            </div>
+
+            <div className="flex items-center justify-between gap-3 rounded-xl border border-hairline bg-canvas px-3.5 py-2.5">
+              <div className="min-w-0">
+                <div className="text-ui font-medium text-ink">PR 模式</div>
+                <div className="text-meta text-zinc-500">
+                  开启后，外部 AI 通过 Skill 标记任务完成时必须登记 PR 编号并说明完成情况
+                </div>
+              </div>
+              <Switch checked={prMode} onCheckedChange={setPrMode} aria-label="PR 模式" />
             </div>
 
             {error && (

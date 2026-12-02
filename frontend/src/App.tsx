@@ -135,6 +135,7 @@ export function App() {
   const [selectedTaskIds, setSelectedTaskIds] = useState<string[]>([]);
   const [askingTask, setAskingTask] = useState(false);
   const inboxRef = useRef<InboxColumnHandle | null>(null);
+  const pendingRevealTaskRef = useRef<{ taskId: string; date: string } | null>(null);
 
   // Dialogs keep their payload while animating closed.
   const [projectDialog, setProjectDialog] = useState<{ open: boolean; editing: Project | null }>({ open: false, editing: null });
@@ -313,6 +314,19 @@ export function App() {
           showToast(`${name} 计划已更新`, 'success');
           scheduleRefresh();
         },
+        onPlanUpdated: (batch) => {
+          setDayData((d) =>
+            d.date === batch.targetDate
+              ? { ...d, batches: [...d.batches.filter((b) => b.projectId !== batch.projectId), batch] }
+              : d,
+          );
+        },
+        onProjectUpdated: (project) => {
+          setProjects((prev) => prev.map((p) => (p.id === project.id ? project : p)));
+          setProfileDialog((prev) =>
+            prev.project?.id === project.id ? { ...prev, project } : prev,
+          );
+        },
         onFailed: (run) => {
           const key = runKey(run.projectId, run.targetDate);
           setActiveRuns((prev) => omitKeyIf(prev, key, (r) => r.id === run.id));
@@ -473,7 +487,18 @@ export function App() {
       try {
         const snap = await api.runQueueItemNow(itemId);
         setQueue(snap);
-        showToast(snap.active && snap.active.id !== itemId ? '已置顶，下一个执行' : '已开始执行', 'success');
+        const todayDelayProjectId = itemId.startsWith('today_delay:')
+          ? itemId.slice('today_delay:'.length)
+          : itemId.startsWith('today:')
+            ? itemId.slice('today:'.length)
+            : '';
+        const startedThisItem =
+          !snap.active ||
+          snap.active.id === itemId ||
+          (Boolean(todayDelayProjectId) &&
+            snap.active.kind === 'plan' &&
+            snap.active.projectId === todayDelayProjectId);
+        showToast(startedThisItem ? '已开始执行' : '已置顶，下一个执行', 'success');
       } catch (err) {
         const parsed = parseBackendError(err);
         if (parsed.code === 'consent_required') {
@@ -901,11 +926,22 @@ export function App() {
   const jumpToTask = useCallback(
     (ref: TaskRef) => {
       if (viewRef.current.scopeId && viewRef.current.scopeId !== ref.projectId) setScopeId(null);
-      if (ref.date !== viewRef.current.focusDate) changeFocusDate(ref.date);
+      if (ref.date !== viewRef.current.focusDate) {
+        pendingRevealTaskRef.current = { taskId: ref.taskId, date: ref.date };
+        changeFocusDate(ref.date);
+        return;
+      }
       revealElement(`task-${ref.taskId}`);
     },
     [changeFocusDate],
   );
+
+  useEffect(() => {
+    const pending = pendingRevealTaskRef.current;
+    if (!pending || dayData.date !== pending.date) return;
+    pendingRevealTaskRef.current = null;
+    window.requestAnimationFrame(() => revealElement(`task-${pending.taskId}`));
+  }, [dayData]);
 
   const jumpToTodo = useCallback((todoId: string) => {
     revealElement(`inbox-todo-${todoId}`);
@@ -1058,6 +1094,10 @@ export function App() {
         queue={queue}
         onClose={() => setProfileDialog((d) => ({ ...d, open: false }))}
         onUpdated={(projectId, profile) => setProfiles((prev) => ({ ...prev, [projectId]: profile }))}
+        onProjectUpdated={(updated) => {
+          setProjects((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+          setProfileDialog((prev) => (prev.project?.id === updated.id ? { ...prev, project: updated } : prev));
+        }}
         onRequestConsentAndRefresh={requestConsentAndRefreshProfile}
         onRunQueueItemNow={runQueueItemNow}
         onCancelQueueItem={cancelQueueItem}

@@ -24,13 +24,23 @@ func (s *Service) CreateProject(input model.ProjectInput) (model.Project, error)
 		return model.Project{}, err
 	}
 	now := s.now()
-	project := model.Project{ID: id(), Name: checked.Name, Path: checked.Path, CreatedAt: now, UpdatedAt: now}
+	project := model.Project{ID: id(), Name: checked.Name, Path: checked.Path, PRMode: checked.PRMode, CreatedAt: now, UpdatedAt: now}
 	if err := s.store.CreateProject(s.ctx, project); err != nil {
 		return model.Project{}, public(err)
 	}
 	s.signalWork()
 	s.emitQueue()
 	return project, nil
+}
+
+func (s *Service) SetProjectPRMode(projectID string, enabled bool) (model.Project, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	project, err := s.store.SetProjectPRMode(s.ctx, projectID, enabled, s.now())
+	if err == nil {
+		s.send(ProjectUpdated, project)
+	}
+	return project, public(err)
 }
 
 func (s *Service) UpdateProject(projectID string, input model.ProjectInput) (model.Project, error) {

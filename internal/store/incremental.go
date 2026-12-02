@@ -89,6 +89,33 @@ func appendUnique[T comparable](values []T, extra ...T) []T {
 	return values
 }
 
+func allocateTaskNumbers(ctx context.Context, tx *sql.Tx, projectID string, tasks []model.Task) error {
+	need := 0
+	for _, t := range tasks {
+		if t.Number <= 0 {
+			need++
+		}
+	}
+	if need == 0 {
+		return nil
+	}
+	var nextNum int
+	if err := tx.QueryRowContext(ctx, "SELECT next_task_number FROM projects WHERE id=?", projectID).Scan(&nextNum); err != nil {
+		return err
+	}
+	if nextNum < 1 {
+		nextNum = 1
+	}
+	for i := range tasks {
+		if tasks[i].Number <= 0 {
+			tasks[i].Number = nextNum
+			nextNum++
+		}
+	}
+	_, err := tx.ExecContext(ctx, "UPDATE projects SET next_task_number=? WHERE id=?", nextNum, projectID)
+	return err
+}
+
 // Merge against the live batch, not the copy sent to the planner. Local edits
 // made while Codex was running remain authoritative.
 func publishIncrement(ctx context.Context, tx *sql.Tx, next *model.Batch, originalQuestions []model.Question) error {
@@ -104,6 +131,9 @@ func publishIncrement(ctx context.Context, tx *sql.Tx, next *model.Batch, origin
 		return err
 	}
 	if existing == nil {
+		if err := allocateTaskNumbers(ctx, tx, next.ProjectID, next.Plan.Tasks); err != nil {
+			return err
+		}
 		next.Plan.CarriedTaskUpdates = nil
 		next.Plan.UpdatedProjectNotes = ""
 		recomputeBatchBlocked(next)
@@ -155,6 +185,12 @@ func publishIncrement(ctx context.Context, tx *sql.Tx, next *model.Batch, origin
 	replacements := make(map[string]string)
 	for i := range delta.Tasks {
 		task := &delta.Tasks[i]
+		if len(task.ReplacesCarriedIDs) == 1 {
+			if old, ok := oldTasks[task.ReplacesCarriedIDs[0]]; ok && old.Number > 0 {
+				// One-to-one regeneration preserves the task's permanent project number.
+				task.Number = old.Number
+			}
+		}
 		for _, oldID := range task.ReplacesCarriedIDs {
 			old, ok := oldTasks[oldID]
 			if !ok || old.Done {
@@ -163,7 +199,8 @@ func publishIncrement(ctx context.Context, tx *sql.Tx, next *model.Batch, origin
 			replacements[oldID] = task.ID
 			task.SourceIDs = appendUnique(task.SourceIDs, old.SourceIDs...)
 			task.ImageIDs = appendUnique(task.ImageIDs, replacementImages[old.ID]...)
-			task.DependencyIDs = appendUnique(task.DependencyIDs, old.DependencyIDs...)
+			// Do not blindly union old.DependencyIDs back in: the regenerated task
+			// declares the authoritative dependency list so stale dependencies can be released.
 			history := append([]model.TaskQA(nil), old.Discussions...)
 			for j := range history {
 				history[j].Archived = true
@@ -176,13 +213,23 @@ func publishIncrement(ctx context.Context, tx *sql.Tx, next *model.Batch, origin
 		task.ReplacesCarriedIDs = nil
 	}
 
-	updates := make(map[string][]string, len(delta.CarriedTaskUpdates))
+	addUpdates := make(map[string][]string, len(delta.CarriedTaskUpdates))
+	removeUpdates := make(map[string]map[string]bool, len(delta.CarriedTaskUpdates))
 	for _, update := range delta.CarriedTaskUpdates {
 		task, ok := oldTasks[update.ID]
 		if !ok || task.Done {
 			return model.NewError(model.Superseded, "An existing task changed before its dependency could be updated.")
 		}
-		updates[update.ID] = update.AddDependencyIDs
+		if len(update.AddDependencyIDs) > 0 {
+			addUpdates[update.ID] = update.AddDependencyIDs
+		}
+		if len(update.RemoveDependencyIDs) > 0 {
+			rm := make(map[string]bool, len(update.RemoveDependencyIDs))
+			for _, dep := range update.RemoveDependencyIDs {
+				rm[dep] = true
+			}
+			removeUpdates[update.ID] = rm
+		}
 	}
 
 	// Source IDs for an explicitly expanded orphan point back to its original
@@ -222,7 +269,22 @@ func publishIncrement(ctx context.Context, tx *sql.Tx, next *model.Batch, origin
 	combined := make([]model.Task, 0, len(existing.Plan.Tasks)+len(delta.Tasks))
 	for _, task := range existing.Plan.Tasks {
 		if replacements[task.ID] == "" {
-			task.DependencyIDs = appendUnique(task.DependencyIDs, updates[task.ID]...)
+			if rm := removeUpdates[task.ID]; len(rm) > 0 && len(task.DependencyIDs) > 0 {
+				kept := make([]string, 0, len(task.DependencyIDs))
+				for _, dep := range task.DependencyIDs {
+					if rm[dep] {
+						continue
+					}
+					if repl := replacements[dep]; repl != "" && rm[repl] {
+						continue
+					}
+					kept = append(kept, dep)
+				}
+				task.DependencyIDs = kept
+			}
+			if adds := addUpdates[task.ID]; len(adds) > 0 {
+				task.DependencyIDs = appendUnique(task.DependencyIDs, adds...)
+			}
 			combined = append(combined, task)
 		}
 	}
@@ -325,6 +387,9 @@ func publishIncrement(ctx context.Context, tx *sql.Tx, next *model.Batch, origin
 	}
 	ordered, err := topoSortBatchTasks(combined)
 	if err != nil {
+		return err
+	}
+	if err := allocateTaskNumbers(ctx, tx, next.ProjectID, ordered); err != nil {
 		return err
 	}
 	next.Plan = model.Plan{ProjectSummary: delta.ProjectSummary, Tasks: ordered, Questions: questions, Dispositions: dispositions}

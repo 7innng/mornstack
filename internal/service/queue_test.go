@@ -378,3 +378,70 @@ func TestDeferTaskToPlanCascadesDownstreamDependentsAsWhole(t *testing.T) {
 		t.Fatalf("expected E2E test to still depend on UI consumer, got %+v", tasks[2].DependencyIDs)
 	}
 }
+
+func TestQueueRunNowAndCancelTodayDelay(t *testing.T) {
+	now := time.Date(2026, 12, 2, 10, 0, 0, 0, time.Local)
+	today := now.Format(model.DateLayout)
+
+	engine := inboxPlanner{
+		fakeEngine: fakeEngine{
+			run: func(_ context.Context, req planner.Request, _ planner.Report) (model.Plan, model.Usage, error) {
+				return jobPlan(req), model.Usage{}, nil
+			},
+		},
+	}
+
+	s, events := inboxService(t, engine, func() time.Time { return now })
+	if _, err := s.UpdateSettings(model.SettingsInput{
+		Settings: model.Settings{
+			ConnectionMode:       model.Direct,
+			ConsentGranted:       true,
+			NightlyTime:          "23:00",
+			AutoPlanTodayEnabled: true,
+		},
+		ConfirmDataTransfer: true,
+	}); err != nil {
+		t.Fatalf("UpdateSettings: %v", err)
+	}
+
+	p := project(t, s, "DelayProj")
+	awaitEvent(t, events, ProjectProfile, func(ev model.ProjectProfileEvent) bool {
+		return ev.ProjectID == p.ID && ev.Profile.Status == model.ProfileReady
+	})
+
+	// Capturing a today todo with AutoPlanTodayEnabled schedules a waiting today_delay queue item.
+	capture(t, s, p.ID, today, "First delayed note")
+	snap, err := s.GetQueueSnapshot()
+	if err != nil {
+		t.Fatalf("GetQueueSnapshot: %v", err)
+	}
+	if len(snap.Items) != 1 || snap.Items[0].Kind != model.QueueTodayDelay || snap.Items[0].ID != "today_delay:"+p.ID {
+		t.Fatalf("expected waiting today_delay item with matching prefix, got %+v", snap.Items)
+	}
+
+	// CancelQueueItem must succeed on today_delay item.
+	afterCancel, err := s.CancelQueueItem(snap.Items[0].ID)
+	if err != nil {
+		t.Fatalf("CancelQueueItem today_delay: %v", err)
+	}
+	if len(afterCancel.Items) != 0 {
+		t.Fatalf("expected empty queue after canceling today_delay, got %+v", afterCancel.Items)
+	}
+
+	// Capture again and trigger RunQueueItemNow immediately.
+	capture(t, s, p.ID, today, "Run now delayed note")
+	snap2, err := s.GetQueueSnapshot()
+	if err != nil || len(snap2.Items) != 1 {
+		t.Fatalf("expected 1 today_delay item after second capture, got %+v %v", snap2, err)
+	}
+	if _, err := s.RunQueueItemNow(t.Context(), snap2.Items[0].ID); err != nil {
+		t.Fatalf("RunQueueItemNow today_delay failed: %v", err)
+	}
+
+	comp := awaitEvent(t, events, PlanCompleted, func(ev model.Completion) bool {
+		return ev.Batch.ProjectID == p.ID && ev.Batch.TargetDate == today
+	})
+	if len(comp.Batch.Plan.Tasks) == 0 {
+		t.Fatalf("expected tasks generated after RunQueueItemNow, got %+v", comp.Batch.Plan)
+	}
+}

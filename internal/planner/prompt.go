@@ -27,21 +27,23 @@ type CodeHint struct {
 }
 
 type Request struct {
-	Project        model.Project
-	Profile        *model.ProjectProfile
-	PageFiles      []string
-	BackendFiles   []string
-	CodeHints      []CodeHint
-	TargetDate     string
-	Todos          []model.TodoItem
-	TargetTaskIDs  []string
-	RelatedTaskIDs []string
-	CarriedTasks   []model.Task
-	CompletedTasks []model.Task
-	IncludeCarried bool
-	OrganizeNotes  bool
-	ImagePaths     map[string]string
-	ImageSizes     map[string]int64
+	Project                model.Project
+	Profile                *model.ProjectProfile
+	PageFiles              []string
+	BackendFiles           []string
+	CodeHints              []CodeHint
+	TargetDate             string
+	Todos                  []model.TodoItem
+	TargetTaskIDs          []string
+	RelatedTaskIDs         []string
+	ImplicitRelatedTaskIDs []string
+	CarriedTasks           []model.Task
+	CompletedTasks         []model.Task
+	OtherDateTasks         []model.CrossDayTask
+	IncludeCarried         bool
+	OrganizeNotes          bool
+	ImagePaths             map[string]string
+	ImageSizes             map[string]int64
 }
 
 type Attachment struct {
@@ -104,14 +106,21 @@ Anti-hallucination and code-verified question gate (CRITICAL - NEVER ask false-p
 Handling alreadyScheduledTasks (existing tasks on this date, including carried-over tasks):
 - Existing tasks are preserved automatically. Do not regenerate old tasks. Only replace an unfinished task if new material explicitly changes or supplements it, or the user requested a refresh. Preserve current requirements and project conventions; write a fresh executable prompt, without copying earlier clarification transcripts. Never replace or modify tasks with done=true.
 - If a new task depends on an unfinished carried task, put that carried task's exact id in the new task's dependencyIds.
-- If an unfinished carried task must wait for a new prerequisite task, emit an entry in carriedTaskUpdates with {"id": "<carriedId>", "addDependencyIds": ["<newTaskId>"]}.
-- If a new todo modifies, supplements, or should merge with an unfinished carried task, emit a single updated task and list the absorbed carried task id(s) in replacesCarriedIds (you may also reuse their attached imageIds).
+- Dependency re-evaluation & releasing stale dependencies (CRITICAL):
+  - Whenever you regenerate/replace an unfinished task (listing its id in replacesCarriedIds), its emitted dependencyIds is the COMPLETE authoritative list: explicitly keep prerequisites that are still required, add new prerequisites, and OMIT obsolete dependencies that are no longer needed (for example, when an export task switched to an independent data source and no longer needs to wait on an original API refactor).
+  - For an untouched unfinished task in alreadyScheduledTasks whose prerequisites changed, emit an entry in carriedTaskUpdates with {"id": "<carriedId>", "addDependencyIds": [...], "removeDependencyIds": [...]} to add newly required prerequisites and/or release obsolete dependencies.
+- If a new todo modifies, supplements, or should merge with an unfinished carried task, emit a single updated task and list the absorbed carried task id(s) in replacesCarriedIds (you may also reuse their attached imageIds). Note: a 1-to-1 replacement keeps the task's permanent #number.
 - Targeted task adjustment (when targetTaskIds is non-empty or a todo includes targetTaskIds):
   - The user explicitly targeted those UNFINISHED task(s) via @#n to adjust and regenerate them.
-  - Deeply verify the requested changes in the codebase, regenerate EVERY targeted unfinished task (using the user’s explicit adjustment, not unaccepted advice from a prior version) and list its exact id in replacesCarriedIds.
-  - Also inspect unfinished related/dependent tasks (relatedTaskIds or other unfinished tasks in alreadyScheduledTasks impacted by the change): if their scope, API/data contract, or prompt is affected, regenerate them too and list their ids in replacesCarriedIds; if unaffected, leave them untouched.
+  - Deeply verify the requested changes in the codebase, regenerate EVERY targeted unfinished task (using the user's explicit adjustment, not unaccepted advice from a prior version) and list its exact id in replacesCarriedIds.
+  - Check BOTH explicit dependency neighbors (relatedTaskIds) AND implicitly related sibling unfinished tasks (implicitRelatedTaskIds, or other unfinished tasks sharing the same field, API, file, or business rule — e.g. quote calculation口径 and export aggregation even with no dependency edge between them): if their scope, data contract, business rule, or prompt is affected, regenerate them too and list their ids in replacesCarriedIds; if unaffected, leave them untouched.
+  - Co-impacted does NOT mean serialized: updating two sibling tasks together because they share a business rule does NOT require chaining them via dependencyIds unless one strictly requires the other's code changes to land first.
   - NEVER modify, replace, or regenerate completedTasks (done=true), and leave unrelated unfinished tasks untouched (omit them from tasks and replacesCarriedIds).
-- If refreshCarriedTasks is true, inspect current code and refresh all unfinished scheduled tasks (re-verifying code evidence and merging/reordering them with any todos), listing each refreshed carried task's id in replacesCarriedIds; refreshed tasks with no raw todo may use sourceIds: [].
+- Cross-day unfinished context (otherDateUnfinishedTasks — unfinished tasks from OTHER dates in the same project):
+  - Treat otherDateUnfinishedTasks as read-only context so today's plan stays consistent with unfinished work from yesterday or other dates.
+  - NEVER move, duplicate, replace, or modify those other-date tasks, and NEVER put their IDs in dependencyIds, replacesCarriedIds, or carriedTaskUpdates.
+  - Whenever a task in this batch directly shares a feature, field, API, file, or business rule with an unfinished task on another date, emit an entry in that task's relatedTasks array: {"taskId": "<otherDateTaskId>", "reason": "<short concise reason>"} (otherwise return relatedTasks: []).
+- If refreshCarriedTasks is true, inspect current code and refresh all unfinished scheduled tasks (re-verifying code evidence, re-evaluating stale dependencies, and merging/reordering them with any todos), listing each refreshed carried task's id in replacesCarriedIds; refreshed tasks with no raw todo may use sourceIds: [].
 - When a carried task is unrelated and refreshCarriedTasks is false, leave it untouched (omit it from tasks, replacesCarriedIds, and carriedTaskUpdates) to avoid drift.
 completedTasks is reference only; its sources have already been processed. Emit dispositions only for the todos in this request.
 Merge follow-ups and shared changes that should be implemented together. Split independent modules or materially different risk levels. Put prerequisites in dependencyIds and keep the combined dependency graph acyclic.
@@ -174,20 +183,22 @@ func buildPlanPrompt(request Request, viaAPI bool) (string, []string, error) {
 	}
 
 	type carriedSummary struct {
-		ID            string       `json:"id"`
-		Title         string       `json:"title"`
-		Prompt        string       `json:"prompt,omitempty"`
-		DependencyIDs []string     `json:"dependencyIds,omitempty"`
-		Images        []Attachment `json:"images,omitempty"`
-		Blocked       bool         `json:"blocked,omitempty"`
-		Done          bool         `json:"done"`
-		CarriedFrom   string       `json:"carriedFrom"`
+		ID            string           `json:"id"`
+		Number        int              `json:"number,omitempty"`
+		Title         string           `json:"title"`
+		Prompt        string           `json:"prompt,omitempty"`
+		DependencyIDs []string         `json:"dependencyIds,omitempty"`
+		Evidence      []model.Evidence `json:"evidence,omitempty"`
+		Images        []Attachment     `json:"images,omitempty"`
+		Blocked       bool             `json:"blocked,omitempty"`
+		Done          bool             `json:"done"`
+		CarriedFrom   string           `json:"carriedFrom"`
 	}
 	carried := make([]carriedSummary, 0, len(request.CarriedTasks))
 	for _, t := range request.CarriedTasks {
 		item := carriedSummary{
-			ID: t.ID, Title: t.Title, DependencyIDs: t.DependencyIDs,
-			Blocked: t.Blocked, Done: t.Done, CarriedFrom: t.CarriedFrom,
+			ID: t.ID, Number: t.Number, Title: t.Title, DependencyIDs: t.DependencyIDs,
+			Evidence: t.Evidence, Blocked: t.Blocked, Done: t.Done, CarriedFrom: t.CarriedFrom,
 		}
 		if !t.Done {
 			item.Prompt = t.Prompt
@@ -211,12 +222,13 @@ func buildPlanPrompt(request Request, viaAPI bool) (string, []string, error) {
 
 	type completedSummary struct {
 		ID        string   `json:"id"`
+		Number    int      `json:"number,omitempty"`
 		Title     string   `json:"title"`
 		SourceIDs []string `json:"sourceIds"`
 	}
 	completed := make([]completedSummary, 0, len(request.CompletedTasks))
 	for _, t := range request.CompletedTasks {
-		completed = append(completed, completedSummary{ID: t.ID, Title: t.Title, SourceIDs: t.SourceIDs})
+		completed = append(completed, completedSummary{ID: t.ID, Number: t.Number, Title: t.Title, SourceIDs: t.SourceIDs})
 	}
 
 	// Keep stable project metadata ahead of dynamic batch fields so server-side prompt caching hits reliably.
@@ -235,25 +247,29 @@ func buildPlanPrompt(request Request, viaAPI bool) (string, []string, error) {
 		return "", nil, err
 	}
 	batchPayload, err := json.Marshal(struct {
-		Date                 string             `json:"targetDate"`
-		RefreshCarriedTasks  bool               `json:"refreshCarriedTasks,omitempty"`
-		OrganizeProjectNotes bool               `json:"organizeProjectNotes,omitempty"`
-		TargetTaskIDs        []string           `json:"targetTaskIds,omitempty"`
-		RelatedTaskIDs       []string           `json:"relatedTaskIds,omitempty"`
-		CodeHints            []CodeHint         `json:"codeHints,omitempty"`
-		CarriedTasks         []carriedSummary   `json:"alreadyScheduledTasks,omitempty"`
-		CompletedTasks       []completedSummary `json:"completedTasks,omitempty"`
-		Todos                []promptTodo       `json:"todos"`
+		Date                   string               `json:"targetDate"`
+		RefreshCarriedTasks    bool                 `json:"refreshCarriedTasks,omitempty"`
+		OrganizeProjectNotes   bool                 `json:"organizeProjectNotes,omitempty"`
+		TargetTaskIDs          []string             `json:"targetTaskIds,omitempty"`
+		RelatedTaskIDs         []string             `json:"relatedTaskIds,omitempty"`
+		ImplicitRelatedTaskIDs []string             `json:"implicitRelatedTaskIds,omitempty"`
+		CodeHints              []CodeHint           `json:"codeHints,omitempty"`
+		CarriedTasks           []carriedSummary     `json:"alreadyScheduledTasks,omitempty"`
+		CompletedTasks         []completedSummary   `json:"completedTasks,omitempty"`
+		OtherDateTasks         []model.CrossDayTask `json:"otherDateUnfinishedTasks,omitempty"`
+		Todos                  []promptTodo         `json:"todos"`
 	}{
-		Date:                 request.TargetDate,
-		RefreshCarriedTasks:  request.IncludeCarried,
-		OrganizeProjectNotes: request.OrganizeNotes,
-		TargetTaskIDs:        request.TargetTaskIDs,
-		RelatedTaskIDs:       request.RelatedTaskIDs,
-		CodeHints:            request.CodeHints,
-		CarriedTasks:         carried,
-		CompletedTasks:       completed,
-		Todos:                todos,
+		Date:                   request.TargetDate,
+		RefreshCarriedTasks:    request.IncludeCarried,
+		OrganizeProjectNotes:   request.OrganizeNotes,
+		TargetTaskIDs:          request.TargetTaskIDs,
+		RelatedTaskIDs:         request.RelatedTaskIDs,
+		ImplicitRelatedTaskIDs: request.ImplicitRelatedTaskIDs,
+		CodeHints:              request.CodeHints,
+		CarriedTasks:           carried,
+		CompletedTasks:         completed,
+		OtherDateTasks:         request.OtherDateTasks,
+		Todos:                  todos,
 	})
 	if err != nil {
 		return "", nil, err
